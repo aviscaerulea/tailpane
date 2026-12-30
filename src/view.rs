@@ -302,6 +302,9 @@ fn set_format(hwnd: HWND, font: &str, settings: &config::Log) {
 
 /// フォントがこの PC にあるかの判定
 fn font_exists(hwnd: HWND, name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
     unsafe extern "system" fn found(
         _: *const LOGFONTW,
         _: *const TEXTMETRICW,

@@ -615,6 +615,9 @@ def scene_failure():
     user.PostMessageW(app.view, WM_KEYDOWN, VK_F5, 0)
     check("RUN-7 F5 で再起動する", app.shows("終了コード 3", count=2))
     check("終了した後も閉じられる", app.close())
+    app = App(config("nofont", SERVER, log='font = ""')).find()
+    check("OUT-12 空のフォント名も知らせる", app.shows("フォント「」がない"), app.text())
+    app.close()
     broken = HERE / "broken.toml"
     broken.write_text("[command", encoding="utf-8")
     for name, path in (("CFG-5 誤った設定", broken), ("CFG-4 ない設定", HERE / "none.toml")):
