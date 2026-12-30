@@ -44,6 +44,7 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 const FLUSH_TIMER: usize = 1;
 const FLUSH_INTERVAL_MS: u32 = 100;
 
+const KEY_REPEATED: isize = 1 << 30;
 const MENU_COPY: usize = 1;
 const MENU_SELECT_ALL: usize = 2;
 const MENU_BOTTOM: usize = 3;
@@ -167,7 +168,9 @@ pub fn run(
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
         if message.message == WM_KEYDOWN && message.wParam.0 == VK_F5.0 as usize {
-            target.post(WM_RESTART, 0);
+            if message.lParam.0 & KEY_REPEATED == 0 {
+                target.post(WM_RESTART, 0);
+            }
             continue;
         }
         if message.message != WM_MOUSEWHEEL || !scroll_by_wheel(message.wParam.0) {

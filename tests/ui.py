@@ -614,6 +614,8 @@ def scene_failure():
     check("OUT-12 ないフォントの知らせを灰色で示す", until(lambda: 60 < brightness() < 150, 2), brightness())
     check("RUN-3 終了コードを示す", app.shows("終了コード 3"))
     check("RUN-3 WIN-1 停止を示して残る", until(lambda: app.title().endswith("（停止）"), 2), app.title())
+    user.PostMessageW(app.view, WM_KEYDOWN, VK_F5, 1 << 30)
+    check("RUN-7 F5 を押し続けても再起動を繰り返さない", not app.shows("終了コード 3", count=2, limit=1))
     user.PostMessageW(app.view, WM_KEYDOWN, VK_F5, 0)
     check("RUN-7 F5 で再起動する", app.shows("終了コード 3", count=2))
     check("終了した後も閉じられる", app.close())
