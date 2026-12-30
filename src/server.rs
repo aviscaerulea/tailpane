@@ -264,9 +264,13 @@ impl Process {
             .stderr(writer)
             .creation_flags(CREATE_NO_WINDOW.0)
             .spawn()?;
-        unsafe {
-            AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(child.as_raw_handle()))?
+        let assigned = unsafe {
+            AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(child.as_raw_handle()))
         };
+        if let Err(error) = assigned {
+            let _ = child.kill();
+            return Err(error.into());
+        }
         let exit_code = Arc::new(OnceLock::new());
         let process = Self {
             exit_code: exit_code.clone(),
