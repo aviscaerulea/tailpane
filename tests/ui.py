@@ -285,11 +285,19 @@ class App:
         kernel.GetProcessTimes(self.process, *[C.byref(value) for value in times])
         return sum((value.dwHighDateTime << 32 | value.dwLowDateTime) / 1e7 for value in times[2:])
 
-    def private_mb(self):
-        """私有メモリの量"""
+    def memory(self):
+        """メモリの使用量の記録"""
         memory = Memory(cb=C.sizeof(Memory))
         kernel.K32GetProcessMemoryInfo(self.process, C.byref(memory), memory.cb)
-        return memory.private / 1e6
+        return memory
+
+    def private_mb(self):
+        """私有メモリの量"""
+        return self.memory().private / 1e6
+
+    def peak_mb(self):
+        """起動してからの私有メモリの最大量（PeakPagefileUsage）"""
+        return self.memory().sizes[7] / 1e6
 
     def modules(self):
         """読み込んでいる DLL の名前"""
@@ -843,12 +851,10 @@ def scene_memory():
         " for i in range(10000)).encode())\n    time.sleep(.1)\nprint('flood-end')\ntime.sleep(1000)\n"
     )
     app = App(config("memory", script("memory", code), log="max_lines = 10000")).find()
-    peak = 0
     while not app.shows("flood-end", limit=0) and app.cpu_seconds() < 60:
-        peak = max(peak, app.private_mb())
         time.sleep(1)
     check("OUT-3 100 万行を流し終える", app.shows("flood-end"))
-    measure("OUT-3 100 万行を流す間の最大のメモリ", peak or float("inf"), 40, "MB")
+    measure("OUT-3 100 万行を流す間の最大のメモリ", app.peak_mb() or float("inf"), 40, "MB")
     measure("100 万行を流すのに使った CPU 時間", app.cpu_seconds(), 20, " 秒")
     app.close()
 
