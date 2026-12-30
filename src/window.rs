@@ -184,14 +184,15 @@ fn create(title: &str, saved: Option<Placement>) -> Result<HWND> {
                 scale(DEFAULT_SIZE.1),
             ),
         };
+        let style = WS_OVERLAPPEDWINDOW & !WS_MAXIMIZEBOX;
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             class.lpszClassName,
             pcwstr(&wide(title)),
             if maximized {
-                WS_OVERLAPPEDWINDOW | WS_MAXIMIZE
+                style | WS_MAXIMIZE
             } else {
-                WS_OVERLAPPEDWINDOW
+                style
             },
             left,
             top,

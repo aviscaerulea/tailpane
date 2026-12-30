@@ -42,6 +42,7 @@ EM_GETSEL, EM_SETSEL, EM_LINESCROLL = 0xB0, 0xB1, 0xB6
 EM_GETLINECOUNT, EM_LINEINDEX, EM_GETFIRSTVISIBLELINE = 0xBA, 0xBB, 0xCE
 SB_TOP, SB_BOTTOM, VK_F5 = 6, 7, 0x74
 SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
+GWL_STYLE, WS_MINIMIZEBOX, WS_MAXIMIZEBOX = -16, 0x20000, 0x10000
 LOGOFF = -0x80000000
 
 user = C.WinDLL("user32", use_last_error=True)
@@ -542,6 +543,8 @@ def scene_lifecycle():
     app.shows("\nup")
     check("RUN-6 2 つ目はすぐ終わる", App(path).exited(2))
     check("RUN-6 同じウィンドウで再起動する", app.shows("> echo up", count=2) and stops() == 1, stops())
+    boxes = user.GetWindowLongW(W.HWND(app.window), GWL_STYLE) & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
+    check("WIN-4 最大化ボタンを使えなくする", boxes == WS_MINIMIZEBOX, hex(boxes))
     user.MoveWindow(W.HWND(app.window), 140, 90, 700, 420, True)
     normal = app.rect()
     check("END-1 END-2 停止コマンドの後に閉じる", app.close() and stops() == 2, stops())
