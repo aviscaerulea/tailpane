@@ -110,6 +110,7 @@ pub fn run(
     let log = Arc::new(Log::new(
         config.log.max_lines,
         config.log.bold_pattern.clone(),
+        config.log.bold_color,
         move || {
             if !notified.swap(true, Ordering::AcqRel) {
                 target.post(WM_LOG, 0);

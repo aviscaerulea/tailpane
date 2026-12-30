@@ -499,7 +499,7 @@ def scene_evict():
 
 
 def scene_look():
-    """色、太字、上書き、フォント、行の高さ"""
+    """色、太字、太字の行の色、上書き、フォント、行の高さ"""
     code = (
         "import time\nprint('step 1', end='\\r', flush=True)\ntime.sleep(1)\nprint('step 2')\n"
         "print('\\x1b[38;2;255;0;0mWWWWWWWW\\x1b[0m\\nWWWWWWWW\\n\\x1b[1mWWWWWWWW\\x1b[0m', end='')\ntime.sleep(1000)\n"
@@ -529,6 +529,8 @@ def scene_look():
     check("OUT-5 太字で描く", ink(bold) > ink(plain) * 1.1, f"{ink(plain)} {ink(bold)}")
     matched, _, _ = (ink(pixels) for _, pixels in draw("bold", "bold_pattern = '^W+$'"))
     check("OUT-17 パターンに合う行を太字で描く", matched > ink(red) * 1.1, f"{ink(red)} {matched}")
+    _, (_, tinted), _ = draw("tint", "bold_pattern = '^W+$'\nbold_color = '#0000ff'")
+    check("OUT-18 パターンに合う行を指定した色で描く", peak(tinted, 0) > 150 and peak(tinted, 2) < 60, peak(tinted, 2))
     (large_top, _), _, (large_last, _) = draw("large", "font_size = 22\nline_spacing = 2.0")
     for name, height, expected in (
         ("既定の大きさと行の高さ", (last - top) / 2, 11 * 1.1 * dpi / 72),

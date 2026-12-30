@@ -1,5 +1,6 @@
 //! 設定ファイルの読み込み。
 
+use crate::log::Color;
 use regex_lite::Regex;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
@@ -59,6 +60,8 @@ pub struct Log {
     pub max_lines: usize,
     #[serde(deserialize_with = "read_pattern")]
     pub bold_pattern: Option<Regex>,
+    #[serde(deserialize_with = "read_color")]
+    pub bold_color: Option<Color>,
 }
 
 impl Default for Window {
@@ -79,6 +82,7 @@ impl Default for Log {
             line_spacing: 1.1,
             max_lines: 1_000,
             bold_pattern: None,
+            bold_color: None,
         }
     }
 }
@@ -90,6 +94,22 @@ fn read_pattern<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Reg
         return Ok(None);
     }
     Regex::new(&pattern).map(Some).map_err(D::Error::custom)
+}
+
+/// `#RRGGBB` の色の読み取り（空なら指定なし）
+fn read_color<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Color>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text.is_empty() {
+        return Ok(None);
+    }
+    text.strip_prefix('#')
+        .filter(|digits| digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+        .map(|value| {
+            let [_, red, green, blue] = value.to_be_bytes();
+            Some(Color(red, green, blue))
+        })
+        .ok_or_else(|| D::Error::custom(format!("色は \"#ffd75f\" の形で書く：{text}")))
 }
 
 /// 停止を待つ秒数の既定値
@@ -221,6 +241,7 @@ mod tests {
         assert_eq!(config.log.line_spacing, 1.1);
         assert_eq!(config.log.max_lines, 1_000);
         assert!(config.log.bold_pattern.is_none());
+        assert!(config.log.bold_color.is_none());
     }
 
     #[test]
@@ -260,6 +281,19 @@ mod tests {
     }
 
     #[test]
+    fn out_18_太字にする行の色を読み空なら使わない() {
+        let dir = Dir::new("color");
+        let text = "[command]\nstart = 'x'\n[log]\nbold_color = '#FFd75f'\n";
+        let path = dir.write("a.toml", text);
+        assert_eq!(
+            load(&path).unwrap().log.bold_color,
+            Some(Color(255, 215, 95))
+        );
+        dir.write("a.local.toml", "[log]\nbold_color = ''\n");
+        assert!(load(&path).unwrap().log.bold_color.is_none());
+    }
+
+    #[test]
     fn cfg_4_読めないときはパスと理由を返す() {
         let error = load(Path::new("C:/no-such-dir/x.toml")).unwrap_err();
         assert!(error.contains("C:/no-such-dir/x.toml"), "{error}");
@@ -285,6 +319,14 @@ mod tests {
             (
                 "pattern.toml",
                 "[command]\nstart = 'x'\n[log]\nbold_pattern = '('\n",
+            ),
+            (
+                "color.toml",
+                "[command]\nstart = 'x'\n[log]\nbold_color = 'yellow'\n",
+            ),
+            (
+                "sign.toml",
+                "[command]\nstart = 'x'\n[log]\nbold_color = '#+12345'\n",
             ),
             (
                 "size.toml",

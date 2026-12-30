@@ -58,6 +58,7 @@ tailpane.exe --quit D:\servers\sample.toml
 | `[log] font`、`font_size` | ログのフォントと文字の大きさ |
 | `[log] max_lines` | 残す行数 |
 | `[log] bold_pattern` | 太字にする行を選ぶ正規表現 |
+| `[log] bold_color` | 太字にする行の文字色 |
 
 ## 制限事項
 
