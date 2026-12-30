@@ -8,6 +8,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// 1 行の最大文字数。超えた行はここで折り返し、改行のない出力でもメモリを一定に保つ。
 pub const MAX_LINE_CHARS: usize = 4096;
 
+const BLANK: (char, Style) = (
+    ' ',
+    Style {
+        color: None,
+        bold: false,
+    },
+);
+
 /// 文字の見た目
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Style {
@@ -267,7 +275,10 @@ impl Stream {
                 self.cells.truncate(MAX_LINE_CHARS);
                 match self.cells.get_mut(self.cursor) {
                     Some(cell) => *cell = (c, self.style),
-                    None => self.cells.push((c, self.style)),
+                    None => {
+                        self.cells.resize(self.cursor, BLANK);
+                        self.cells.push((c, self.style));
+                    }
                 }
                 self.cursor += 1;
             }
@@ -285,7 +296,17 @@ impl Stream {
     fn control(&mut self, kind: char, params: &str) {
         match kind {
             'm' => self.set_style(params),
-            'K' if matches!(params, "" | "0") => self.cells.truncate(self.cursor),
+            'K' => self.erase(params),
+            _ => {}
+        }
+    }
+
+    /// 行の消去の反映
+    fn erase(&mut self, params: &str) {
+        match params {
+            "" | "0" => self.cells.truncate(self.cursor),
+            "1" if self.cursor + 1 < self.cells.len() => self.cells[..=self.cursor].fill(BLANK),
+            "1" | "2" => self.cells.clear(),
             _ => {}
         }
     }
@@ -509,6 +530,16 @@ mod tests {
         assert_eq!(feed(&[b" 10%\r 25%\r100%"]).tail.text, "100%");
         assert_eq!(feed(&[b"abcdef\rXY"]).tail.text, "XYcdef");
         assert_eq!(feed(&[b"abcdef\r\x1b[KXY"]).tail.text, "XY");
+    }
+
+    #[test]
+    fn out_6_行全体と行頭側を消去する() {
+        let tail = |bytes: &[u8]| feed(&[bytes]).tail.text;
+        assert_eq!(tail(b"Downloading 100%\r\x1b[2KDone"), "Done");
+        assert_eq!(tail(b"Downloading 100%\x1b[2K\rDone"), "Done");
+        assert_eq!(tail(b"abc\x1b[2KX"), "   X");
+        assert_eq!(tail(b"abcdef\rXY\x1b[1K"), "   def");
+        assert_eq!(tail(b"abc\x1b[1K\rX"), "X");
     }
 
     #[test]
