@@ -20,6 +20,7 @@
 import ctypes as C
 import ctypes.wintypes as W
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -311,6 +312,11 @@ def check(name, passed, detail=""):
     print(f"{'PASS' if passed else 'FAIL'} {name} {'' if passed else detail}".rstrip(), flush=True)
 
 
+def measure(name, value, limit, unit):
+    """1 件の計測の記録（合格しても値を示す）"""
+    check(f"{name}：{value:.2f}{unit}（上限 {limit}{unit}）", value <= limit)
+
+
 def config(name, command, log="", window=""):
     """設定ファイルの作成"""
     path = HERE / f"{name}.toml"
@@ -330,7 +336,7 @@ ROWS = "import sys, time, pathlib\ndef rows(a, b, gap=0):\n    for i in range(a,
 
 
 def scene_output():
-    """出力の表示と待機中の負荷"""
+    """出力の表示"""
     stamp = "print('stamp', time.time())\ntime.sleep(1000)\n"
     app = App(config("output", script("output", "import time\ntime.sleep(.5)\n" + stamp), window='title = "試験"')).find()
     shown = app.shows("stamp ")
@@ -352,10 +358,6 @@ def scene_output():
     check("OUT-10 入力を受け付けない", len(app.text()) == size)
     app.send(EM_SETSEL, 0, 7)
     check("OUT-10 選択できる", app.send(EM_GETSEL) == 7 << 16)
-    before = app.cpu_seconds()
-    time.sleep(10)
-    used = app.cpu_seconds() - before
-    check("OUT-13 出力がない間は CPU を使わない", used <= 0.02, used)
     check("END-3 停止コマンドがなくても閉じる", app.close())
 
 
@@ -635,8 +637,39 @@ def scene_monitors():
         app.close()
 
 
+def scene_load():
+    """待機中と、ログが流れている間の CPU とメモリ"""
+    go = HERE / "go"
+    code = ROWS + f"rows(0, 1000)\nwhile not pathlib.Path(r'{go}').exists(): time.sleep(.02)\nrows(1000, 100000, .01)\n"
+    app = App(config("load", script("load", code))).find()
+    app.shows("row 0000999")
+    time.sleep(1)
+
+    def cpu_percent():
+        """10 秒間の CPU 使用率（1 コアを使い切ると 100%）"""
+        start, before = time.monotonic(), app.cpu_seconds()
+        time.sleep(10)
+        return (app.cpu_seconds() - before) / (time.monotonic() - start) * 100
+
+    def last_row():
+        """表示している最後の行の番号"""
+        return int(re.findall(r"row (\d{7})", app.text())[-1])
+
+    measure("OUT-13 待機中の CPU", cpu_percent(), 0.2, "%")
+    measure("待機中のメモリ", app.private_mb(), 8, "MB")
+    go.touch()
+    time.sleep(1)
+    first = last_row()
+    used = cpu_percent()
+    rate = (last_row() - first) / 10
+    check("計測の間に毎秒 50 行以上が届く", rate >= 50, rate)
+    measure("毎秒約 100 行を流す間の CPU", used, 5, "%")
+    measure("毎秒約 100 行を流した後のメモリ", app.private_mb(), 10, "MB")
+    app.close()
+
+
 def scene_memory():
-    """大量の出力でのメモリ"""
+    """大量の出力での CPU とメモリ"""
     code = (
         "import sys, time\nout = sys.stdout.buffer\nfor part in range(100):\n"
         "    out.write(''.join(f'\\x1b[32m{part * 10000 + i:07d}\\x1b[0m ログの行が続いてもメモリは増えない 1.29 秒\\n'"
@@ -648,7 +681,8 @@ def scene_memory():
         peak = max(peak, app.private_mb())
         time.sleep(1)
     check("OUT-3 100 万行を流し終える", app.shows("flood-end"))
-    check("OUT-13 メモリを 50MB 以下に保つ", 0 < peak <= 50, peak)
+    measure("OUT-3 100 万行を流す間の最大のメモリ", peak or float("inf"), 40, "MB")
+    measure("100 万行を流すのに使った CPU 時間", app.cpu_seconds(), 20, " 秒")
     app.close()
 
 

@@ -29,7 +29,7 @@ tasks:
       - cargo test
 
   test-ui:
-    desc: リリースビルドの画面を、見えないデスクトップでテストする（約 15 秒）
+    desc: リリースビルドの画面を、見えないデスクトップでテストする（約 25 秒）
     cmds:
       - cargo build --release
       - wslc build -t tailpane-test tests
