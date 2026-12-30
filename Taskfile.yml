@@ -7,16 +7,21 @@ vars:
 
 tasks:
   default:
-    desc: テスト、リリースビルド、画面テストを実行する
+    desc: すべてのテストに通った版を OUT_DIR に置く
     cmds:
-      - task: test
+      - task: test-all
       - task: release
-      - task: test-ui
 
   build:
     desc: アプリケーションをビルドする（デバッグ情報を含む）
     cmds:
       - cargo build
+
+  test-all:
+    desc: 単体テストと画面テストをすべて実行する
+    cmds:
+      - task: test
+      - task: test-ui
 
   test:
     desc: 単体テストを実行する
@@ -24,9 +29,10 @@ tasks:
       - cargo test
 
   test-ui:
-    desc: リリースビルドの画面を、見えないデスクトップでテストする（約 30 秒）
+    desc: リリースビルドの画面を、見えないデスクトップでテストする（約 15 秒）
     cmds:
       - cargo build --release
+      - wslc build -t tailpane-test tests
       - uv run --no-project tests/ui.py {{.CLI_ARGS}}
 
   release:

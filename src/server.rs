@@ -423,6 +423,13 @@ mod tests {
     }
 
     #[test]
+    fn run_3_終わったコマンドが残した子プロセスを終わらせる() {
+        let server = Server::start("start = 'start /b ping -n 1000 127.0.0.1& exit 3'");
+        assert!(server.wait("終了コード 3", 1));
+        server.quit();
+    }
+
+    #[test]
     fn end_1_停止コマンドを実行して終わる() {
         let flag = std::env::temp_dir().join(format!("tailpane-stop-{}", std::process::id()));
         let name = flag.file_name().unwrap().to_str().unwrap();
@@ -470,6 +477,22 @@ mod tests {
     }
 
     #[test]
+    fn end_4_停止中に終了を求められたら起動し直さない() {
+        let server = Server::start(&format!(
+            "start = 'echo up& {FOREVER}'\nstop = 'ping -n 2 127.0.0.1 >nul'\nstop_timeout_sec = 2"
+        ));
+        assert!(server.wait("up", 1));
+        server.sender.send(Event::Restart).unwrap();
+        server.sender.send(Event::Quit).unwrap();
+        let limit = Instant::now() + Duration::from_secs(10);
+        while !server.thread.is_finished() && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(server.thread.is_finished());
+        assert!(server.log.take().lines.iter().all(|line| line.text != "up"));
+    }
+
+    #[test]
     fn run_5_再起動のときにコマンドを読み直す() {
         let start = format!("start = 'echo old& {FOREVER}'");
         let server = Server::start_with_reload(&start, &format!("start = 'echo new& {FOREVER}'"));
@@ -477,7 +500,11 @@ mod tests {
         server.sender.send(Event::Restart).unwrap();
         assert!(server.wait("new", 1));
         server.quit();
+    }
 
+    #[test]
+    fn run_9_設定を読めなければ前のコマンドで起動し直す() {
+        let start = format!("start = 'echo old& {FOREVER}'");
         let server = Server::start_with_reload(&start, "broken");
         assert!(server.wait("old", 1));
         server.sender.send(Event::Restart).unwrap();
@@ -507,5 +534,17 @@ mod tests {
             .count();
         assert_eq!(leaked, 1);
         server.quit();
+    }
+
+    #[test]
+    fn run_4_終了のときに並行コマンドを終わらせる() {
+        let server = Server::start(&format!(
+            "start = 'echo up& {FOREVER}'\nalongside = 'echo side& ping -n 3 127.0.0.1 >nul& echo leaked'"
+        ));
+        assert!(server.wait("side", 1));
+        let log = server.log.clone();
+        server.quit();
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(log.take().lines.iter().all(|line| line.text != "leaked"));
     }
 }

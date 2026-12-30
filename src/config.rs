@@ -193,10 +193,15 @@ mod tests {
         let dir = Dir::new("defaults");
         let config = load(&dir.write("a.toml", "[command]\nstart = 'server'\n")).unwrap();
         assert_eq!(config.command.start, "server");
+        assert_eq!(config.command.before, "");
+        assert_eq!(config.command.alongside, "");
         assert_eq!(config.command.stop, "");
         assert_eq!(config.command.stop_timeout_sec, 30);
         assert_eq!(config.window.title, "tailpane");
         assert_eq!(config.window.show, Show::Inactive);
+        assert_eq!(config.log.font, "BIZ UDゴシック");
+        assert_eq!(config.log.font_size, 11.0);
+        assert_eq!(config.log.line_spacing, 1.1);
         assert_eq!(config.log.max_lines, 10_000);
     }
 

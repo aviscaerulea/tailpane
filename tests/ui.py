@@ -14,12 +14,13 @@
 #   sys.argv[1:]: 実行する場面の名前（省略時はすべて）
 #
 # 依存ツール:
-#   - なし（標準ライブラリのみ。Windows 専用）
+#   - wslc（container の場面だけで使い、イメージ tailpane-test は tests/Dockerfile から作る）
 # ==================================================
 
 import ctypes as C
 import ctypes.wintypes as W
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -34,7 +35,7 @@ WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH = 0x10, 0x0D, 0x0E
 WM_QUERYENDSESSION, WM_ENDSESSION = 0x11, 0x16
 WM_KEYDOWN, WM_CHAR, WM_VSCROLL = 0x100, 0x102, 0x115
 WM_CUT, WM_PASTE = 0x300, 0x302
-WM_LBUTTONDOWN, WM_LBUTTONUP = 0x201, 0x202
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x200, 0x201, 0x202
 WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MOUSEWHEEL = 0x204, 0x205, 0x20A
 EM_GETSEL, EM_SETSEL, EM_LINESCROLL = 0xB0, 0xB1, 0xB6
 EM_GETLINECOUNT, EM_LINEINDEX, EM_GETFIRSTVISIBLELINE = 0xBA, 0xBB, 0xCE
@@ -88,13 +89,22 @@ class Memory(C.Structure):
     _fields_ = [("cb", W.DWORD), ("faults", W.DWORD), ("sizes", C.c_size_t * 8), ("private", C.c_size_t)]
 
 
+class GuiThreadInfo(C.Structure):
+    """GUITHREADINFO"""
+
+    _fields_ = [
+        ("cb", W.DWORD), ("flags", W.DWORD), ("active", W.HWND), ("focus", W.HWND),
+        ("others", W.HWND * 4), ("caret", W.RECT),
+    ]
+
+
 class App:
     """見えないデスクトップで動かす tailpane"""
 
-    def __init__(self, config):
+    def __init__(self, config=None, exe=EXE):
         startup = StartupInfo(cb=C.sizeof(StartupInfo), desktop=DESKTOP)
         info = ProcessInfo()
-        line = C.create_unicode_buffer(f'"{EXE}" "{config}"')
+        line = C.create_unicode_buffer(f'"{exe}" "{config}"' if config else f'"{exe}"')
         made = kernel.CreateProcessW(None, line, None, None, False, 0, None, None, C.byref(startup), C.byref(info))
         assert made, C.get_last_error()
         self.process, self.pid = W.HANDLE(info.process), info.pid
@@ -149,6 +159,13 @@ class App:
         time.sleep(0.2)
         return self.send(EM_GETFIRSTVISIBLELINE) == first
 
+    def input_state(self):
+        """アプリの中で、アクティブなウィンドウと、キー入力を受け取るウィンドウ"""
+        info = GuiThreadInfo(cb=C.sizeof(GuiThreadInfo))
+        thread = user.GetWindowThreadProcessId(W.HWND(self.window), None)
+        assert user.GetGUIThreadInfo(thread, C.byref(info)), C.get_last_error()
+        return info
+
     def line_height(self):
         """1 行の高さ"""
         dpi = user.GetDpiForWindow(W.HWND(self.window))
@@ -191,8 +208,18 @@ class App:
         kernel.K32GetProcessMemoryInfo(self.process, C.byref(memory), memory.cb)
         return memory.private / 1e6
 
-    def blank_below(self):
-        """実際に描いた画面の、最後の文字から下端までの画素数"""
+    def modules(self):
+        """読み込んでいる DLL の名前"""
+        handles, size, name = (W.HMODULE * 1024)(), W.DWORD(), C.create_unicode_buffer(260)
+        assert kernel.K32EnumProcessModules(self.process, handles, C.sizeof(handles), C.byref(size)), C.get_last_error()
+        names = []
+        for handle in handles[:size.value // C.sizeof(W.HMODULE)]:
+            kernel.K32GetModuleBaseNameW(self.process, W.HMODULE(handle), name, 260)
+            names.append(name.value.lower())
+        return names
+
+    def pixels(self):
+        """実際に描いた画面の左側の画素（1 行ずつ、青、緑、赤、予備の順）"""
         width, height = 200, client_height(self.view)
         source = user.GetWindowDC(self.view)
         target = gdi.CreateCompatibleDC(source)
@@ -205,8 +232,25 @@ class App:
         user.ReleaseDC(self.view, source)
         gdi.DeleteDC(W.HDC(target))
         gdi.DeleteObject(W.HGDIOBJ(bitmap))
-        rows = (pixels.raw[y * width * 4:(y + 1) * width * 4:4] for y in range(height))
-        return height - max((y for y, row in enumerate(rows) if max(row) > 100), default=0)
+        raw = pixels.raw
+        return [raw[y * width * 4:(y + 1) * width * 4] for y in range(height)]
+
+    def blank_below(self):
+        """最後の文字から下端までの画素数"""
+        rows = self.pixels()
+        return len(rows) - max((y for y, row in enumerate(rows) if max(row) > 100), default=0)
+
+    def text_rows(self):
+        """画面に描いた文字を行ごとに分けた、上端の位置と画素"""
+        found, inside = [], False
+        for y, row in enumerate(self.pixels()):
+            lit = max(row) > 100
+            if lit and not inside:
+                found.append((y, []))
+            if lit:
+                found[-1][1].append(row)
+            inside = lit
+        return found
 
 
 def monitors():
@@ -298,6 +342,8 @@ def scene_output():
         visible += [console] * bool(user.IsWindowVisible(W.HWND(console)))
     check("RUN-8 コンソールのウィンドウを出さない", not visible, visible)
     check("OUT-14 1 画面に収まるログは動かない", app.stays_on_wheel_down())
+    gpu = [name for name in app.modules() if name.startswith(("d3d", "dxgi", "opengl", "vulkan"))]
+    check("OUT-13 GPU を使わない", not gpu, gpu)
     size = len(app.text())
     for char in "abc\r\x08\x16\x18":
         app.send(WM_CHAR, ord(char))
@@ -332,6 +378,14 @@ def scene_scroll():
     button = user.FindWindowExW(app.window, None, "Button", "最新")
     shown = lambda: bool(user.IsWindowVisible(W.HWND(button)))
     check("OUT-15 過去の行を見ている間はボタンを出す", until(shown, 1))
+    user.PostMessageW(button, WM_LBUTTONDOWN, 1, 5 << 16 | 5)
+    pressed = until(lambda: app.input_state().focus == button, 1)
+    outside = (-50 & 0xFFFF) << 16 | 5
+    user.PostMessageW(button, WM_MOUSEMOVE, 1, outside)
+    user.PostMessageW(button, WM_LBUTTONUP, 0, outside)
+    returned = until(lambda: app.input_state().focus == app.view, 1)
+    check("OUT-10 ボタンの外で離してもコピーのキーが届く", pressed and returned, f"{pressed} {returned}")
+    check("OUT-16 ボタンの外で離すと移らない", app.lines_below() > 2, app.lines_below())
     for message in (WM_LBUTTONDOWN, WM_LBUTTONUP):
         user.PostMessageW(button, message, 0, 5 << 16 | 5)
     check("OUT-16 ボタンで末尾へ戻る", until(lambda: app.lines_below() <= 2, 1), app.lines_below())
@@ -345,6 +399,59 @@ def scene_scroll():
     app.send(WM_VSCROLL, SB_BOTTOM)
     check("OUT-8 末尾へ戻れる", app.lines_below() <= 2, app.lines_below())
     app.close()
+
+
+def scene_evict():
+    """見ている行が消えるときの表示位置"""
+    go = HERE / "go"
+    code = ROWS + f"rows(0, 500)\nwhile not pathlib.Path(r'{go}').exists(): time.sleep(.02)\nrows(500, 800, .002)\ntime.sleep(1000)\n"
+    app = App(config("evict", script("evict", code), log="max_lines = 500")).find()
+    app.shows("row 0000499")
+    time.sleep(0.3)
+    app.send(WM_VSCROLL, SB_TOP)
+    go.touch()
+    app.shows("row 0000799")
+    time.sleep(0.3)
+    check("OUT-9 見ている行が消えたら最も古い行を見せる", app.top_line() == app.text()[:11] == "row 0000300", app.top_line())
+    app.close()
+
+
+def scene_look():
+    """色、太字、上書き、フォント、行の高さ"""
+    code = (
+        "import time\nprint('step 1', end='\\r', flush=True)\ntime.sleep(1)\nprint('step 2')\n"
+        "print('\\x1b[38;2;255;0;0mWWWWWWWW\\x1b[0m\\nWWWWWWWW\\n\\x1b[1mWWWWWWWW\\x1b[0m', end='')\ntime.sleep(1000)\n"
+    )
+    server = script("look", code)
+
+    def draw(name, log):
+        """設定を変えて描いた、最後の 3 行"""
+        app = App(config(name, server, log=log)).find()
+        app.shows("WWWWWWWW", count=3)
+        time.sleep(0.3)
+        rows = app.text_rows()[-3:]
+        app.close()
+        return rows
+
+    app = App(config("look", server)).find()
+    before = app.shows("step 1")
+    after = app.shows("step 2")
+    check("OUT-6 行頭復帰で同じ行を書き換える", before and after and "step 1" not in app.text())
+    dpi = user.GetDpiForWindow(W.HWND(app.window))
+    app.close()
+
+    ink = lambda pixels: sum(max(row[x:x + 3]) > 100 for row in pixels for x in range(0, len(row), 4))
+    peak = lambda pixels, channel: max(max(row[channel::4]) for row in pixels)
+    (top, red), (_, plain), (last, bold) = draw("normal", "")
+    check("OUT-5 指定した文字色で描く", peak(red, 2) > 150 and max(peak(red, 0), peak(red, 1)) < 60)
+    check("OUT-5 太字で描く", ink(bold) > ink(plain) * 1.1, f"{ink(plain)} {ink(bold)}")
+    (large_top, _), _, (large_last, _) = draw("large", "font_size = 22\nline_spacing = 2.0")
+    for name, height, expected in (
+        ("既定の大きさと行の高さ", (last - top) / 2, 11 * 1.1 * dpi / 72),
+        ("指定した大きさと行の高さ", (large_last - large_top) / 2, 22 * 2.0 * dpi / 72),
+    ):
+        check(f"OUT-11 {name}で描く", abs(height - expected) <= expected * 0.1, f"{height} {expected}")
+    check("OUT-11 指定したフォントで描く", draw("font", 'font = "Consolas"')[1][1] != plain)
 
 
 def scene_paint():
@@ -385,6 +492,24 @@ def scene_resize():
     app.close()
 
 
+def scene_show():
+    """起動したときのウィンドウの出し方"""
+    for show, active in (("inactive", False), ("normal", True)):
+        app = App(config(show, SERVER, window=f'show = "{show}"')).find()
+        app.shows("\nup")
+        check(f"WIN-3 {show} で始める", bool(app.input_state().active) == active, app.input_state().active)
+        app.close()
+
+
+def scene_beside():
+    """引数のない起動"""
+    exe = shutil.copy(EXE, HERE / "tailpane.exe")
+    config("tailpane", "start = 'cd& ping -n 1000 127.0.0.1 >nul'")
+    app = App(exe=exe).find()
+    check("CFG 引数がなければ同じ場所の設定を使い、そこで実行する", app.shows(f"\n{HERE}"), app.text())
+    app.close()
+
+
 def scene_failure():
     """サーバーの終了と設定の誤り"""
     app = App(config("exit", "start = 'echo dying& exit 3'", log='font = "No Such Font"')).find()
@@ -412,7 +537,7 @@ def scene_lifecycle():
     command = f"{SERVER}\nstop = 'echo x>>\"{mark}\"'\nstop_timeout_sec = 1"
     path = config("lifecycle", command)
     app = App(path).find()
-    app.shows("\rup")
+    app.shows("\nup")
     check("RUN-6 2 つ目はすぐ終わる", App(path).exited(2))
     check("RUN-6 同じウィンドウで再起動する", app.shows("> echo up", count=2) and stops() == 1, stops())
     user.MoveWindow(W.HWND(app.window), 140, 90, 700, 420, True)
@@ -426,6 +551,9 @@ def scene_lifecycle():
     check("WIN-2 最大化を戻す", bool(user.IsZoomed(W.HWND(app.window))))
     app.show(SW_RESTORE)
     check("WIN-2 最大化の前の大きさも戻す", app.rect() == normal, f"{normal} {app.rect()}")
+    user.PostMessageW(app.view, WM_KEYDOWN, VK_F5, 0)
+    check("WIN-1 停止中であることを示す", until(lambda: app.title().endswith("（停止中）"), 2), app.title())
+    app.shows("> echo up", count=2)
     before = stops()
     user.SendMessageW(app.window, WM_QUERYENDSESSION, 0, LOGOFF)
     user.SendMessageW(app.window, WM_ENDSESSION, 1, LOGOFF)
@@ -442,10 +570,38 @@ def scene_lifecycle():
     check("END-6 強制終了で子も終わる", beat.read_text() == last)
 
 
+def scene_container():
+    """WSLC のコンテナの起動、再起動、停止、回収"""
+    name = "tailpane-test-server"
+    remains = lambda: name in subprocess.run(["wslc", "ps", "-a"], capture_output=True).stdout.decode(errors="replace")
+    path = config("container", (
+        f'before = "wslc stop {name} >nul 2>&1 & exit 0"\n'
+        f'start = "wslc run --rm --name {name} tailpane-test"\nstop = "wslc stop {name}"'
+    ))
+    try:
+        app = App(path).find()
+        check("RUN-1 コンテナを起動する", app.shows("\nready", limit=20), app.text())
+        check("OUT-1 コンテナの標準エラーも表示する", app.shows("warning"))
+        check("OUT-6 コンテナの出力でも同じ行を書き換える", app.shows("load 100%") and "load 50%" not in app.text())
+        user.PostMessageW(app.view, WM_KEYDOWN, VK_F5, 0)
+        check("RUN-5 コンテナを止めてから起動し直す", app.shows("\nready", count=2, limit=20) and app.text().count("\nstopped") == 1, app.text())
+        check("END-1 閉じるとコンテナも止まる", app.close(20) and not remains())
+        app = App(path).find()
+        app.shows("\nready", limit=20)
+        kernel.TerminateProcess(app.process, 1)
+        app.exited()
+        check("END-6 強制終了ではコンテナが残る", remains())
+        app = App(path).find()
+        check("RUN-1 残ったコンテナを before で回収して起動する", app.shows("\nready", limit=20), app.text())
+        app.close(20)
+    finally:
+        subprocess.run(["wslc", "stop", name], capture_output=True)
+
+
 def scene_menu():
     """右クリックのメニュー"""
     app = App(config("menu", SERVER)).find()
-    app.shows("\rup")
+    app.shows("\nup")
     menu = lambda: user.FindWindowExW(None, None, "#32768", None)
     for message in (WM_RBUTTONDOWN, WM_RBUTTONUP):
         user.PostMessageW(app.view, message, 0, 40 << 16 | 40)

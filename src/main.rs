@@ -81,3 +81,16 @@ fn claim(id: &str) -> Result<Option<HANDLE>, String> {
         Ok(Some(signal))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn win_2_設定ファイルごとに名前を分ける() {
+        let id = |path: &str| identity(Path::new(path));
+        assert_eq!(id("D:/a/x.toml"), id("d:/A/x.toml"));
+        assert_ne!(id("D:/a/x.toml"), id("D:/b/x.toml"));
+        assert!(id("D:/a/x.toml").starts_with("x-"));
+    }
+}
