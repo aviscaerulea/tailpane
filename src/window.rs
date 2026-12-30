@@ -1,6 +1,7 @@
 //! メインウィンドウと、画面側の処理の流れ。
 
 use crate::config::{Command, Config, Show};
+use crate::latest::LatestButton;
 use crate::log::{Line, Log, Style};
 use crate::placement::{self, Placement};
 use crate::server::{self, Event, State};
@@ -17,13 +18,16 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemServices::MK_CONTROL;
 use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Controls::RichEdit::CHARRANGE;
 use windows::Win32::UI::Controls::RichEdit::EM_EXSETSEL;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_F5};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Result, w};
+use windows::core::{PCWSTR, Result, w};
+
+const ICON: PCWSTR = PCWSTR(1 as _);
 
 const WM_LOG: u32 = WM_APP;
 const WM_STATE: u32 = WM_APP + 1;
@@ -43,6 +47,7 @@ const DEFAULT_SIZE: (i32, i32) = (960, 540);
 /// 開いているウィンドウの状態
 struct App {
     view: View,
+    latest: LatestButton,
     log: Arc<Log>,
     waiting: Arc<AtomicBool>,
     sender: Sender<Event>,
@@ -81,6 +86,8 @@ pub fn run(
     let target = Target(hwnd.0 as isize);
     let (view, missing_font) = View::new(hwnd, &config.log)?;
 
+    let latest = LatestButton::new(hwnd)?;
+
     let waiting = Arc::new(AtomicBool::new(false));
     let notified = waiting.clone();
     let log = Arc::new(Log::new(config.log.max_lines, move || {
@@ -106,6 +113,7 @@ pub fn run(
     let supervisor = Some(supervisor);
     let app = App {
         view,
+        latest,
         log,
         waiting,
         sender,
@@ -129,10 +137,13 @@ pub fn run(
             target.post(WM_RESTART, 0);
             continue;
         }
-        unsafe {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
+        if message.message != WM_MOUSEWHEEL || !scroll_by_wheel(message.wParam.0) {
+            unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
         }
+        with_app(|app| app.latest.show(!app.view.at_bottom()));
     }
     Ok(())
 }
@@ -145,7 +156,7 @@ fn create(title: &str, saved: Option<Placement>) -> Result<HWND> {
             lpfnWndProc: Some(on_message),
             hInstance: instance,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hIcon: LoadIconW(None, IDI_APPLICATION)?,
+            hIcon: LoadIconW(Some(instance), ICON)?,
             hbrBackground: CreateSolidBrush(BACKGROUND),
             lpszClassName: w!("tailpane"),
             ..Default::default()
@@ -293,6 +304,7 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
         WM_SIZE if wparam.0 != SIZE_MINIMIZED as usize => with_app(|app| {
             let (width, height) = (lparam.0 & 0xffff, lparam.0 >> 16 & 0xffff);
             app.view.resize(width as i32, height as i32);
+            app.latest.place(width as i32, height as i32);
             unsafe { SetTimer(Some(hwnd), FLUSH_TIMER, FLUSH_INTERVAL_MS, None) };
         }),
         WM_SETFOCUS => {
@@ -306,10 +318,28 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
             let flags = SWP_NOZORDER | SWP_NOACTIVATE;
             let _ = SetWindowPos(hwnd, None, area.left, area.top, width, height, flags);
         },
+        WM_COMMAND => with_app(|app| {
+            if lparam.0 == app.latest.hwnd.0 as isize {
+                app.view.scroll_to_bottom();
+                let _ = unsafe { SetFocus(Some(app.view.hwnd)) };
+            }
+        }),
+        WM_CTLCOLORBTN => {
+            return LRESULT(unsafe { GetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND) } as isize);
+        }
         WM_CONTEXTMENU => show_menu(hwnd, lparam),
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
     LRESULT(0)
+}
+
+/// ホイールの回転の反映（Ctrl を押している間は、標準の拡大と縮小に任せる）
+fn scroll_by_wheel(wparam: usize) -> bool {
+    let mut handled = false;
+    if wparam as u32 & MK_CONTROL.0 == 0 {
+        with_app(|app| handled = app.view.scroll_by_wheel((wparam >> 16) as i16 as i32));
+    }
+    handled
 }
 
 /// 状態に応じたタイトルの設定

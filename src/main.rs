@@ -3,6 +3,7 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+mod latest;
 mod log;
 mod placement;
 mod server;

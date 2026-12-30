@@ -34,7 +34,8 @@ WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH = 0x10, 0x0D, 0x0E
 WM_QUERYENDSESSION, WM_ENDSESSION = 0x11, 0x16
 WM_KEYDOWN, WM_CHAR, WM_VSCROLL = 0x100, 0x102, 0x115
 WM_CUT, WM_PASTE = 0x300, 0x302
-WM_RBUTTONDOWN, WM_RBUTTONUP = 0x204, 0x205
+WM_LBUTTONDOWN, WM_LBUTTONUP = 0x201, 0x202
+WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MOUSEWHEEL = 0x204, 0x205, 0x20A
 EM_GETSEL, EM_SETSEL, EM_LINESCROLL = 0xB0, 0xB1, 0xB6
 EM_GETLINECOUNT, EM_LINEINDEX, EM_GETFIRSTVISIBLELINE = 0xBA, 0xBB, 0xCE
 SB_TOP, SB_BOTTOM, VK_F5 = 6, 7, 0x74
@@ -141,6 +142,13 @@ class App:
         shown = height // self.line_height()
         return self.send(EM_GETLINECOUNT) - self.send(EM_GETFIRSTVISIBLELINE) - shown
 
+    def stays_on_wheel_down(self):
+        """ホイールを下へ回しても表示位置が変わらないか"""
+        first = self.send(EM_GETFIRSTVISIBLELINE)
+        user.PostMessageW(self.view, WM_MOUSEWHEEL, (-240 & 0xFFFF) << 16, 0)
+        time.sleep(0.2)
+        return self.send(EM_GETFIRSTVISIBLELINE) == first
+
     def line_height(self):
         """1 行の高さ"""
         dpi = user.GetDpiForWindow(W.HWND(self.window))
@@ -214,6 +222,13 @@ def monitors():
     return areas
 
 
+def wheel_lines():
+    """ホイールの 1 目盛りで動かす行数の設定"""
+    lines = W.UINT()
+    user.SystemParametersInfoW(0x68, 0, C.byref(lines), 0)
+    return lines.value
+
+
 def client_height(window):
     """ウィンドウの中の高さ"""
     area = W.RECT()
@@ -282,6 +297,7 @@ def scene_output():
     while console := user.FindWindowExW(None, console, "ConsoleWindowClass", None):
         visible += [console] * bool(user.IsWindowVisible(W.HWND(console)))
     check("RUN-8 コンソールのウィンドウを出さない", not visible, visible)
+    check("OUT-14 1 画面に収まるログは動かない", app.stays_on_wheel_down())
     size = len(app.text())
     for char in "abc\r\x08\x16\x18":
         app.send(WM_CHAR, ord(char))
@@ -306,6 +322,20 @@ def scene_scroll():
     time.sleep(0.3)
     check("OUT-3 上限の行数だけ残す", app.text().count("row") == 500, app.text().count("row"))
     check("OUT-8 末尾に追従する", app.lines_below() <= 2, app.lines_below())
+    check("OUT-14 末尾より先へは動かない", app.stays_on_wheel_down())
+    first = app.send(EM_GETFIRSTVISIBLELINE)
+    for delta in (120, 60, 60):
+        user.PostMessageW(app.view, WM_MOUSEWHEEL, delta << 16, 0)
+    time.sleep(0.1)
+    moved = first - app.send(EM_GETFIRSTVISIBLELINE)
+    check("OUT-14 ホイールですぐに動く", moved == 2 * wheel_lines(), moved)
+    button = user.FindWindowExW(app.window, None, "Button", "最新")
+    shown = lambda: bool(user.IsWindowVisible(W.HWND(button)))
+    check("OUT-15 過去の行を見ている間はボタンを出す", until(shown, 1))
+    for message in (WM_LBUTTONDOWN, WM_LBUTTONUP):
+        user.PostMessageW(button, message, 0, 5 << 16 | 5)
+    check("OUT-16 ボタンで末尾へ戻る", until(lambda: app.lines_below() <= 2, 1), app.lines_below())
+    check("OUT-15 末尾ではボタンを隠す", until(lambda: not shown(), 1))
     app.send(EM_LINESCROLL, 0, -250)
     top = app.top_line()
     go.touch()

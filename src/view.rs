@@ -19,6 +19,7 @@ use windows::core::{BSTR, Interface, PCWSTR, Result, w};
 pub const BACKGROUND: COLORREF = rgb(Color(12, 12, 12));
 const FOREGROUND: COLORREF = rgb(Color(204, 204, 204));
 const FALLBACK_FONT: &str = "BIZ UDゴシック";
+const WHEEL_PAGESCROLL: u32 = u32::MAX;
 const TWIPS_PER_POINT: f32 = 20.0;
 const LINE_SPACING_UNIT: f32 = 20.0;
 const LINE_SPACING_MULTIPLE: u8 = 5;
@@ -34,6 +35,7 @@ pub struct View {
     tail: Line,
     max_lines: usize,
     pinned: bool,
+    wheel: i32,
 }
 
 impl View {
@@ -44,6 +46,7 @@ impl View {
             LoadLibraryW(w!("msftedit.dll"))?;
             let style = WS_CHILD
                 | WS_VISIBLE
+                | WS_CLIPSIBLINGS
                 | WS_VSCROLL
                 | WINDOW_STYLE((ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32);
             let hwnd = CreateWindowExW(
@@ -86,6 +89,7 @@ impl View {
                 tail: Line::default(),
                 max_lines: settings.max_lines,
                 pinned: false,
+                wheel: 0,
             };
             Ok((view, missing))
         }
@@ -123,6 +127,28 @@ impl View {
     pub fn resize(&mut self, width: i32, height: i32) {
         self.pinned = self.at_bottom();
         let _ = unsafe { MoveWindow(self.hwnd, 0, 0, width, height, true) };
+    }
+
+    /// ホイールの回転の反映（戻り値は、標準の動きに任せるなら `false`）
+    /// 標準の動きは 1 目盛りごとに約 0.2 秒のアニメーションを挟むので、行数の設定なら直接動かす。
+    pub fn scroll_by_wheel(&mut self, delta: i32) -> bool {
+        let mut lines = 0u32;
+        let found = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWHEELSCROLLLINES,
+                0,
+                Some((&raw mut lines).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
+        if found.is_err() || lines == WHEEL_PAGESCROLL {
+            return false;
+        }
+        self.wheel += delta * lines as i32;
+        let moved = self.wheel / WHEEL_DELTA as i32;
+        self.wheel %= WHEEL_DELTA as i32;
+        send(self.hwnd, EM_LINESCROLL, 0, -moved as isize);
+        true
     }
 
     /// 末尾への移動
@@ -186,8 +212,9 @@ impl View {
         Ok(removed)
     }
 
-    /// 末尾を表示しているかの判定（まだ大きさがなければ表示しているとみなす）
-    fn at_bottom(&self) -> bool {
+    /// 末尾を表示しているかの判定
+    /// まだ大きさがなければ、表示しているとみなす。
+    pub fn at_bottom(&self) -> bool {
         if self.pinned {
             return true;
         }
