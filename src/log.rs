@@ -313,19 +313,25 @@ impl Stream {
 
     /// 色と太字の指定の反映
     fn set_style(&mut self, params: &str) {
-        let mut codes = params
-            .split([';', ':'])
-            .map(|code| code.parse::<u8>().unwrap_or(0));
+        if params.starts_with(['<', '=', '>', '?']) {
+            return;
+        }
+        let mut codes = params.split(';');
         while let Some(code) = codes.next() {
+            if code.contains(':') {
+                self.style.color = colon_color(code).or(self.style.color);
+                continue;
+            }
+            let Some(code) = number(code) else { continue };
             match code {
                 0 => self.style = Style::default(),
                 1 => self.style.bold = true,
                 22 => self.style.bold = false,
                 30..=37 => self.style.color = Some(palette(code - 30)),
                 90..=97 => self.style.color = Some(palette(code - 90 + 8)),
-                38 => self.style.color = extended(&mut codes),
+                38 => self.style.color = extended(&mut codes).or(self.style.color),
                 39 => self.style.color = None,
-                48 => {
+                48 | 58 => {
                     extended(&mut codes);
                 }
                 _ => {}
@@ -334,11 +340,35 @@ impl Stream {
     }
 }
 
-/// 256 色かフルカラーの指定の読み取り
-fn extended(codes: &mut impl Iterator<Item = u8>) -> Option<Color> {
-    match codes.next()? {
-        5 => codes.next().map(palette),
-        2 => Some(Color(codes.next()?, codes.next()?, codes.next()?)),
+/// 見た目の指定の引数の読み取り（空は 0 とみなす）
+fn number(code: &str) -> Option<u8> {
+    if code.is_empty() {
+        return Some(0);
+    }
+    code.parse().ok()
+}
+
+/// セミコロン区切りの、256 色かフルカラーの指定の読み取り
+fn extended<'a>(codes: &mut impl Iterator<Item = &'a str>) -> Option<Color> {
+    match number(codes.next()?)? {
+        5 => number(codes.next()?).map(palette),
+        2 => {
+            let [r, g, b] =
+                [codes.next(), codes.next(), codes.next()].map(|code| code.and_then(number));
+            Some(Color(r?, g?, b?))
+        }
+        _ => None,
+    }
+}
+
+/// コロン区切りの、256 色かフルカラーの文字色の読み取り（文字色でなければ `None`）
+fn colon_color(code: &str) -> Option<Color> {
+    let parts: Vec<&str> = code.split(':').collect();
+    match parts[..] {
+        ["38", "5", index] => number(index).map(palette),
+        ["38", "2", r, g, b] | ["38", "2", _, r, g, b, ..] => {
+            Some(Color(number(r)?, number(g)?, number(b)?))
+        }
         _ => None,
     }
 }
@@ -523,6 +553,46 @@ mod tests {
                 .collect::<Vec<_>>(),
             [2, 1]
         );
+    }
+
+    /// 見た目の指定の後に続く文字の見た目
+    fn style_after(sequence: &str) -> Style {
+        feed(&[format!("{sequence}x").as_bytes()]).tail.spans[0].style
+    }
+
+    #[test]
+    fn out_5_無関係な指定で色と太字を変えない() {
+        for params in [
+            "4:0",
+            "4:1",
+            "58;5;1",
+            "58;2;1;1;1",
+            "58:5:1",
+            "48:5:1",
+            ">4;1",
+            "300",
+            "38;2;300;1;1",
+        ] {
+            for (set, bold) in [("1;31", true), ("31", false)] {
+                let style = style_after(&format!("\x1b[{set}m\x1b[{params}m"));
+                let color = Some(palette(1));
+                assert_eq!(style, Style { color, bold }, "{params}");
+            }
+        }
+    }
+
+    #[test]
+    fn out_5_コロン区切りの文字色を読む() {
+        for params in [
+            "38:2::255:0:0",
+            "38:2:0:255:0:0",
+            "38:2:255:0:0",
+            "38:5:196",
+        ] {
+            let color = Some(Color(255, 0, 0));
+            let style = style_after(&format!("\x1b[{params}m"));
+            assert_eq!(style, Style { color, bold: false }, "{params}");
+        }
     }
 
     #[test]
