@@ -345,7 +345,7 @@ mod tests {
         fn start_with_reload(commands: &str, reloaded: &str) -> Self {
             let commands: Commands = toml::from_str(commands).unwrap();
             let reloaded = reloaded.to_owned();
-            let log = Arc::new(Log::new(1000, || {}));
+            let log = Arc::new(Log::new(1000, None, || {}));
             let (sender, receiver) = channel();
             let events = (sender.clone(), receiver);
             let shared = log.clone();

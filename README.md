@@ -45,6 +45,7 @@ tailpane.exe D:\servers\sample.toml
 | `[window] title` | ウィンドウのタイトル |
 | `[log] font`、`font_size` | ログのフォントと文字の大きさ |
 | `[log] max_lines` | 残す行数 |
+| `[log] bold_pattern` | 太字にする行を選ぶ正規表現 |
 
 ## 制限事項
 

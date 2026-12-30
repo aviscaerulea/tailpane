@@ -1,6 +1,8 @@
 //! 設定ファイルの読み込み。
 
-use serde::Deserialize;
+use regex_lite::Regex;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
 use std::path::Path;
 
 /// 設定ファイル全体
@@ -54,6 +56,8 @@ pub struct Log {
     pub font_size: f32,
     pub line_spacing: f32,
     pub max_lines: usize,
+    #[serde(deserialize_with = "read_pattern")]
+    pub bold_pattern: Option<Regex>,
 }
 
 impl Default for Window {
@@ -72,8 +76,18 @@ impl Default for Log {
             font_size: 11.0,
             line_spacing: 1.1,
             max_lines: 1_000,
+            bold_pattern: None,
         }
     }
+}
+
+/// 正規表現の読み取り（空なら指定なし）
+fn read_pattern<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Regex>, D::Error> {
+    let pattern = String::deserialize(deserializer)?;
+    if pattern.is_empty() {
+        return Ok(None);
+    }
+    Regex::new(&pattern).map(Some).map_err(D::Error::custom)
 }
 
 /// 停止を待つ秒数の既定値
@@ -203,6 +217,7 @@ mod tests {
         assert_eq!(config.log.font_size, 11.0);
         assert_eq!(config.log.line_spacing, 1.1);
         assert_eq!(config.log.max_lines, 1_000);
+        assert!(config.log.bold_pattern.is_none());
     }
 
     #[test]
@@ -231,6 +246,17 @@ mod tests {
     }
 
     #[test]
+    fn out_17_太字にするパターンを読み空なら使わない() {
+        let dir = Dir::new("pattern");
+        let text = "[command]\nstart = 'x'\n[log]\nbold_pattern = '^TTS:'\n";
+        let path = dir.write("a.toml", text);
+        let pattern = load(&path).unwrap().log.bold_pattern.unwrap();
+        assert!(pattern.is_match("TTS: x") && !pattern.is_match("x TTS:"));
+        dir.write("a.local.toml", "[log]\nbold_pattern = ''\n");
+        assert!(load(&path).unwrap().log.bold_pattern.is_none());
+    }
+
+    #[test]
     fn cfg_4_読めないときはパスと理由を返す() {
         let error = load(Path::new("C:/no-such-dir/x.toml")).unwrap_err();
         assert!(error.contains("C:/no-such-dir/x.toml"), "{error}");
@@ -252,6 +278,10 @@ mod tests {
             (
                 "many.toml",
                 "[command]\nstart = 'x'\n[log]\nmax_lines = 10001\n",
+            ),
+            (
+                "pattern.toml",
+                "[command]\nstart = 'x'\n[log]\nbold_pattern = '('\n",
             ),
             (
                 "size.toml",

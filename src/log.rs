@@ -1,5 +1,6 @@
 //! コマンドの出力を、画面へ渡す行に組み立てる処理。
 
+use regex_lite::Regex;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -43,6 +44,13 @@ impl Line {
             }],
         }
     }
+
+    /// 行全体の太字への変更
+    fn embolden(&mut self) {
+        for span in &mut self.spans {
+            span.style.bold = true;
+        }
+    }
 }
 
 /// 画面へ渡す変更
@@ -64,17 +72,23 @@ pub struct Log {
     pending: Mutex<Pending>,
     streams: AtomicUsize,
     max_lines: usize,
+    bold_pattern: Option<Regex>,
     notify: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Log {
     /// 受け渡し口の作成
     /// 変更があるたびに `notify` を呼ぶ。画面へ渡す前の行も `max_lines` を超えたら古い順に捨てる。
-    pub fn new(max_lines: usize, notify: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(
+        max_lines: usize,
+        bold_pattern: Option<Regex>,
+        notify: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         Self {
             pending: Mutex::default(),
             streams: AtomicUsize::new(0),
             max_lines,
+            bold_pattern,
             notify: Box::new(notify),
         }
     }
@@ -100,6 +114,7 @@ impl Log {
     /// 変更の取り出し
     /// 完成した行は取り出すと空になり、書きかけの行は次の取り出しでも同じ内容を返す。
     /// 書きかけの行が複数のコマンドにあれば、最後に変わったものを返す。
+    /// `bold_pattern` に合う行は、全体を太字にして返す。
     pub fn take(&self) -> Changes {
         let mut pending = self.pending.lock().unwrap();
         let tail = pending
@@ -107,10 +122,16 @@ impl Log {
             .last()
             .map(|(_, tail)| tail.clone())
             .unwrap_or_default();
-        Changes {
-            lines: std::mem::take(&mut pending.lines),
-            tail,
+        let lines = std::mem::take(&mut pending.lines);
+        drop(pending);
+        let mut changes = Changes { lines, tail };
+        if let Some(pattern) = &self.bold_pattern {
+            let lines = changes.lines.iter_mut().chain([&mut changes.tail]);
+            lines
+                .filter(|line| pattern.is_match(&line.text))
+                .for_each(Line::embolden);
         }
+        changes
     }
 
     /// 完成した行の追加と、そのコマンドの書きかけの行の差し替え
@@ -352,7 +373,7 @@ mod tests {
 
     /// 分けて届いた出力の解釈
     fn feed(chunks: &[&[u8]]) -> Changes {
-        let log = Log::new(100, || {});
+        let log = Log::new(100, None, || {});
         let mut stream = log.open();
         for chunk in chunks {
             stream.feed(chunk, &log);
@@ -385,7 +406,7 @@ mod tests {
 
     #[test]
     fn out_1_別のコマンドの出力と終了で書きかけの行を消さない() {
-        let log = Log::new(100, || {});
+        let log = Log::new(100, None, || {});
         let (mut server, mut other) = (log.open(), log.open());
         server.feed(b"loading 45%", &log);
         other.feed(b"done\n", &log);
@@ -398,7 +419,7 @@ mod tests {
 
     #[test]
     fn out_2_終わりに書きかけの行を完成させる() {
-        let log = Log::new(100, || {});
+        let log = Log::new(100, None, || {});
         let mut stream = log.open();
         stream.feed(b"last", &log);
         stream.finish(&log);
@@ -409,7 +430,7 @@ mod tests {
 
     #[test]
     fn out_3_上限を超えた行を古い順に捨てる() {
-        let log = Log::new(3, || {});
+        let log = Log::new(3, None, || {});
         let mut stream = log.open();
         stream.feed(b"1\n2\n3\n4\n5\n", &log);
         assert_eq!(texts(&log.take()), ["3", "4", "5"]);
@@ -473,6 +494,21 @@ mod tests {
     }
 
     #[test]
+    fn out_17_パターンに合う行だけを色を保って太字にする() {
+        let log = Log::new(100, Some(Regex::new("^TTS:").unwrap()), || {});
+        let mut stream = log.open();
+        stream.feed(b"\x1b[32mTTS\x1b[0m: a\nx TTS: b\nTTS: c", &log);
+        let changes = log.take();
+        let bold = |line: &Line| line.spans.iter().map(|s| s.style.bold).collect::<Vec<_>>();
+        assert_eq!(bold(&changes.lines[0]), [true, true]);
+        assert!(changes.lines[0].spans[0].style.color.is_some());
+        assert_eq!(bold(&changes.lines[1]), [false]);
+        assert_eq!(bold(&changes.tail), [true]);
+        stream.feed(b"\rXXX", &log);
+        assert_eq!(bold(&log.take().tail), [false]);
+    }
+
+    #[test]
     fn out_7_ほかの制御文字を捨てる() {
         let changes = feed(&[b"\x1b]0;title\x07a\x07b\x1b[2Jc\td\x1b]8;;u\x1b\\e\n"]);
         assert_eq!(texts(&changes), ["abc\tde"]);
@@ -482,7 +518,7 @@ mod tests {
     fn 変更があると知らせる() {
         let count = Arc::new(AtomicUsize::new(0));
         let seen = count.clone();
-        let log = Log::new(10, move || {
+        let log = Log::new(10, None, move || {
             seen.fetch_add(1, Ordering::Relaxed);
         });
         log.push(Line::plain("x", Style::default()));

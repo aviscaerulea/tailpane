@@ -448,6 +448,8 @@ def scene_look():
     (top, red), (_, plain), (last, bold) = draw("normal", "")
     check("OUT-5 指定した文字色で描く", peak(red, 2) > 150 and max(peak(red, 0), peak(red, 1)) < 60)
     check("OUT-5 太字で描く", ink(bold) > ink(plain) * 1.1, f"{ink(plain)} {ink(bold)}")
+    matched, _, _ = (ink(pixels) for _, pixels in draw("bold", "bold_pattern = '^W+$'"))
+    check("OUT-17 パターンに合う行を太字で描く", matched > ink(red) * 1.1, f"{ink(red)} {matched}")
     (large_top, _), _, (large_last, _) = draw("large", "font_size = 22\nline_spacing = 2.0")
     for name, height, expected in (
         ("既定の大きさと行の高さ", (last - top) / 2, 11 * 1.1 * dpi / 72),

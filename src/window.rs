@@ -90,11 +90,15 @@ pub fn run(
 
     let waiting = Arc::new(AtomicBool::new(false));
     let notified = waiting.clone();
-    let log = Arc::new(Log::new(config.log.max_lines, move || {
-        if !notified.swap(true, Ordering::AcqRel) {
-            target.post(WM_LOG, 0);
-        }
-    }));
+    let log = Arc::new(Log::new(
+        config.log.max_lines,
+        config.log.bold_pattern.clone(),
+        move || {
+            if !notified.swap(true, Ordering::AcqRel) {
+                target.post(WM_LOG, 0);
+            }
+        },
+    ));
     if let Some(font) = missing_font {
         let text = format!("フォント「{font}」がないため、BIZ UDゴシックで表示する");
         log.push(Line::plain(&text, Style::default()));
