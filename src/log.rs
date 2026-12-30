@@ -15,6 +15,7 @@ const BLANK: (char, Style) = (
         bold: false,
     },
 );
+const MESSAGE_COLOR: Color = Color(118, 118, 118);
 
 /// 文字の見た目
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -51,6 +52,12 @@ impl Line {
                 style,
             }],
         }
+    }
+
+    /// tailpane からのメッセージの行
+    pub fn message(text: &str) -> Self {
+        let color = Some(MESSAGE_COLOR);
+        Self::plain(text, Style { color, bold: false })
     }
 
     /// 行全体の太字への変更と、色の付いていない部分の色の変更

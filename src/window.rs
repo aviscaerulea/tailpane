@@ -2,7 +2,7 @@
 
 use crate::config::{self, Command, Config, Show};
 use crate::latest::LatestButton;
-use crate::log::{Line, Log, Style};
+use crate::log::{Line, Log};
 use crate::placement::{self, Placement};
 use crate::server::{self, Event, State};
 use crate::tray::{self, Tray};
@@ -119,7 +119,7 @@ pub fn run(
     ));
     if let Some(font) = missing_font {
         let text = format!("フォント「{font}」がないため、BIZ UDゴシックで表示する");
-        log.push(Line::plain(&text, Style::default()));
+        log.push(Line::message(&text));
     }
 
     let (sender, receiver) = channel();

@@ -610,6 +610,8 @@ def scene_failure():
     """サーバーの終了と設定の誤り"""
     app = App(config("exit", "start = 'echo dying& exit 3'", log='font = "No Such Font"')).find()
     check("OUT-12 ないフォントを知らせる", app.shows("No Such Font"))
+    brightness = lambda: max(max(row) for row in app.pixels()[:app.line_height()])
+    check("OUT-12 ないフォントの知らせを灰色で示す", until(lambda: 60 < brightness() < 150, 2), brightness())
     check("RUN-3 終了コードを示す", app.shows("終了コード 3"))
     check("RUN-3 WIN-1 停止を示して残る", until(lambda: app.title().endswith("（停止）"), 2), app.title())
     user.PostMessageW(app.view, WM_KEYDOWN, VK_F5, 0)

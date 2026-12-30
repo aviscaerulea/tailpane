@@ -1,7 +1,7 @@
 //! 設定したコマンドの起動、監視、停止。
 
 use crate::config::Command as Commands;
-use crate::log::{Color, Line, Log, Style};
+use crate::log::{Line, Log};
 use std::io::Read;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
@@ -17,8 +17,6 @@ use windows::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-
-const MESSAGE_COLOR: Color = Color(118, 118, 118);
 
 /// 画面からの指示と、コマンドの終了
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,13 +222,7 @@ impl<F: Fn(State)> Supervisor<F> {
 
     /// 自分からのメッセージの表示
     fn say(&self, text: &str) {
-        self.log.push(Line::plain(
-            text,
-            Style {
-                color: Some(MESSAGE_COLOR),
-                bold: false,
-            },
-        ));
+        self.log.push(Line::message(text));
     }
 }
 
