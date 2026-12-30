@@ -564,7 +564,7 @@ def scene_resize():
         ("最小化から戻した後", lambda: (app.show(SW_MINIMIZE), app.show(SW_RESTORE))),
     ):
         change()
-        check(f"OUT-8 {name}も追従する", app.lines_below() <= 2, app.lines_below())
+        check(f"OUT-8 {name}も追従する", app.shows("row 0000099") and app.lines_below() <= 2, app.lines_below())
     app.shows("last")
     app.send(WM_VSCROLL, SB_TOP)
     app.move(700, 420)
@@ -574,7 +574,7 @@ def scene_resize():
     check("WIN-3 最小化して始める", bool(user.IsIconic(W.HWND(app.window))))
     time.sleep(1)
     app.show(SW_RESTORE)
-    check("OUT-8 最小化して始めても追従する", app.lines_below() <= 2, app.lines_below())
+    check("OUT-8 最小化して始めても追従する", app.shows("row 0000099") and app.lines_below() <= 2, app.lines_below())
     app.close()
 
 
