@@ -395,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn out_2_改行で行に分け書きかけの行も渡す() {
+    fn out_1_改行で行に分け書きかけの行も渡す() {
         let changes = feed(&[b"one\r\ntwo\nthr", b"ee"]);
         assert_eq!(texts(&changes), ["one", "two"]);
         assert_eq!(changes.tail.text, "three");
@@ -422,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn out_2_終わりに書きかけの行を完成させる() {
+    fn out_1_終わりに書きかけの行を完成させる() {
         let log = Log::new(100, None, None, || {});
         let mut stream = log.open();
         stream.feed(b"last", &log);
