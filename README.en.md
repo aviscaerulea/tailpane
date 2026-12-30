@@ -35,7 +35,7 @@ scoop bucket add private https://github.com/aviscaerulea/scoop-bucket-private
 scoop install private/tailpane
 ```
 
-The bucket is private, so first register a GitHub token that can read this repository with `scoop config gh_token <token>`.
+This repository is private, so first register a GitHub token that can read it with `scoop config gh_token <token>`.
 To update, exit tailpane and then run `scoop update tailpane`.
 
 #### Uninstall

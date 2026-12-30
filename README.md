@@ -35,7 +35,7 @@ scoop bucket add private https://github.com/aviscaerulea/scoop-bucket-private
 scoop install private/tailpane
 ```
 
-非公開のバケットなので、先に `scoop config gh_token <トークン>` で、このリポジトリを読める GitHub のトークンを登録してください。
+このリポジトリは非公開なので、先に `scoop config gh_token <トークン>` で、ここを読める GitHub のトークンを登録してください。
 更新するときは、先に tailpane を終了します。
 次に `scoop update tailpane` を実行します。
 
