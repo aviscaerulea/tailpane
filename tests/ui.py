@@ -17,6 +17,7 @@
 #   - wslc（container の場面だけで使い、イメージ tailpane-test は tests/Dockerfile から作る）
 # ==================================================
 
+import contextlib
 import ctypes as C
 import ctypes.wintypes as W
 import os
@@ -32,6 +33,7 @@ from pathlib import Path
 
 EXE = Path(__file__).parent.parent / "target" / "release" / "tailpane.exe"
 DESKTOP = f"tailpane-test-{os.getpid()}"
+CONTAINER = "tailpane-test-server"
 
 WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH = 0x10, 0x0D, 0x0E
 WM_QUERYENDSESSION, WM_ENDSESSION = 0x11, 0x16
@@ -664,11 +666,10 @@ def scene_lifecycle():
 
 def scene_container():
     """WSLC のコンテナの起動、再起動、停止、回収"""
-    name = "tailpane-test-server"
-    remains = lambda: name in subprocess.run(["wslc", "ps", "-a"], capture_output=True).stdout.decode(errors="replace")
+    remains = lambda: CONTAINER in subprocess.run(["wslc", "ps", "-a"], capture_output=True).stdout.decode(errors="replace")
     path = config("container", (
-        f'before = "wslc stop {name} >nul 2>&1 & exit 0"\n'
-        f'start = "wslc run --rm --name {name} tailpane-test"\nstop = "wslc stop {name}"'
+        f'before = "wslc stop {CONTAINER} >nul 2>&1 & exit 0"\n'
+        f'start = "wslc run --rm --name {CONTAINER} tailpane-test"\nstop = "wslc stop {CONTAINER}"'
     ))
     try:
         app = App(path).find()
@@ -687,7 +688,7 @@ def scene_container():
         check("RUN-1 残ったコンテナを before で回収して起動する", app.shows("\nready", limit=20), app.text())
         app.close(20)
     finally:
-        subprocess.run(["wslc", "stop", name], capture_output=True)
+        subprocess.run(["wslc", "stop", CONTAINER], capture_output=True)
 
 
 def scene_menu():
@@ -895,5 +896,8 @@ for name, run in runs.items():
     except subprocess.TimeoutExpired:
         run.kill()
         output = f"{run.communicate()[0]}FAIL 60 秒以内に終わらない\n"
+        if name == "container":
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                subprocess.run(["wslc", "stop", CONTAINER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
     print(f"== {name}\n{output}", end="")
 sys.exit(any(run.returncode for run in runs.values()))
