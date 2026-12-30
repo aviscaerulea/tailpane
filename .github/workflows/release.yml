@@ -15,7 +15,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set version from tag
         run: |
@@ -23,13 +23,21 @@ jobs:
           (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[^"]*"', "version = `"$version`"" | Set-Content Cargo.toml -NoNewline
           "VERSION=$version" >> $env:GITHUB_ENV
 
+      - name: Reject a published zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "tailpane-$env:VERSION-x64.zip"
+          $published = gh api "repos/$env:GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.tag_name == env.GITHUB_REF_NAME) | .assets[].name'
+          if ($published -contains $zip) { throw "$zip is already published. Release a new version instead." }
+
       - name: Build
         run: cargo build --release
 
       - name: Package
         run: Compress-Archive -Path target/release/tailpane.exe, tailpane.example.toml -DestinationPath "tailpane-$env:VERSION-x64.zip"
 
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: tailpane-*-x64.zip
           fail_on_unmatched_files: true
