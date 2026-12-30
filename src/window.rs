@@ -42,6 +42,7 @@ const WM_TRAY: u32 = WM_APP + 5;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 const FLUSH_TIMER: usize = 1;
+const RESIZE_TIMER: usize = 2;
 const FLUSH_INTERVAL_MS: u32 = 100;
 
 const KEY_REPEATED: isize = 1 << 30;
@@ -366,7 +367,7 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
             unsafe { SetTimer(Some(hwnd), FLUSH_TIMER, FLUSH_INTERVAL_MS, None) };
         }
         WM_TIMER => {
-            let _ = unsafe { KillTimer(Some(hwnd), FLUSH_TIMER) };
+            let _ = unsafe { KillTimer(Some(hwnd), wparam.0) };
             if unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } {
                 with_app(|app| {
                     app.waiting.store(false, Ordering::Release);
@@ -413,7 +414,7 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
             let (width, height) = (lparam.0 & 0xffff, lparam.0 >> 16 & 0xffff);
             app.view.resize(width as i32, height as i32);
             app.latest.place(width as i32, height as i32);
-            unsafe { SetTimer(Some(hwnd), FLUSH_TIMER, FLUSH_INTERVAL_MS, None) };
+            unsafe { SetTimer(Some(hwnd), RESIZE_TIMER, FLUSH_INTERVAL_MS, None) };
         }),
         WM_SETFOCUS => with_app(|app| app.view.focus()),
         WM_DPICHANGED => unsafe {

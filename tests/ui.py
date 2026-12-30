@@ -587,6 +587,17 @@ def scene_resize():
     app.show(SW_RESTORE)
     check("OUT-8 最小化して始めても追従する", app.shows("row 0000099") and app.lines_below() <= 2, app.lines_below())
     app.close()
+    app = App(config("drag", script("drag", ROWS + "rows(0, 1000, .05)\n"))).find()
+    app.shows("row 0000010")
+    count = lambda: app.text().count("row")
+    before, end, step = count(), time.monotonic() + 1.5, 0
+    while time.monotonic() < end:
+        step += 1
+        user.MoveWindow(W.HWND(app.window), 100, 100, 700 + step % 2 * 20, 400, True)
+        time.sleep(0.03)
+    after = count()
+    check("OUT-1 大きさを変え続ける間も表示する", after > before + 10, f"{before} {after}")
+    app.close()
 
 
 def scene_show():
