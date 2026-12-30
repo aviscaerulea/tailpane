@@ -3,6 +3,7 @@ name = "tailpane"
 version = "0.0.0"
 edition = "2024"
 publish = false
+repository = "https://github.com/aviscaerulea/tailpane"
 
 [profile.release]
 opt-level = "s"

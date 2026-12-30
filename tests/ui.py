@@ -29,9 +29,11 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from pathlib import Path
 
-EXE = Path(__file__).parent.parent / "target" / "release" / "tailpane.exe"
+ROOT = Path(__file__).parent.parent
+EXE = ROOT / "target" / "release" / "tailpane.exe"
 DESKTOP = f"tailpane-test-{os.getpid()}"
 CONTAINER = "tailpane-test-server"
 
@@ -47,6 +49,7 @@ SB_TOP, SB_BOTTOM, VK_F5 = 6, 7, 0x74
 SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
 WM_COPYDATA, WM_CONTEXTMENU, WM_SYSCOMMAND, SC_MINIMIZE = 0x4A, 0x7B, 0x112, 0xF020
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION, NIN_SELECT, GW_OWNER = 0, 1, 2, 4, 0x400, 4
+MF_BYPOSITION, MF_GRAYED = 0x400, 1
 GWL_STYLE, WS_MINIMIZEBOX, WS_MAXIMIZEBOX = -16, 0x20000, 0x10000
 WM_NCHITTEST, HTCAPTION, MN_GETHMENU, SC_RESTORE, VK_ESCAPE = 0x84, 2, 0x1E1, 0xF120, 0x1B
 LOGOFF = -0x80000000
@@ -393,6 +396,16 @@ def static_texts(dialog):
     while child := user.FindWindowExW(dialog, child, "Static", None):
         texts.append(read_text(child))
     return texts
+
+
+def menu_items(popup):
+    """開いているメニューの項目（文字と、選べるか）"""
+    menu, items = W.HMENU(user.SendMessageW(popup, MN_GETHMENU, 0, 0)), []
+    for index in range(user.GetMenuItemCount(menu)):
+        text = C.create_unicode_buffer(100)
+        user.GetMenuStringW(menu, index, text, 100, MF_BYPOSITION)
+        items.append((text.value, not user.GetMenuState(menu, index, MF_BYPOSITION) & MF_GRAYED))
+    return items
 
 
 def until(condition, limit):
@@ -795,6 +808,14 @@ def scene_tray():
         user.PostMessageW(app.window, WM_KEYDOWN, ord(key), 0)
         return shown
 
+    tray.act(WM_CONTEXTMENU)
+    popup = until(lambda: user.FindWindowExW(None, None, "#32768", None), 2)
+    items = menu_items(popup) if popup else []
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    check("WIN-8 メニューにバージョンを選べない項目で出す", (f"tailpane v{version}", False) in items, items)
+    check("WIN-8 メニューに GitHub を開く項目を出す", ("GitHub を開く(&G)", True) in items, items)
+    user.PostMessageW(app.window, WM_KEYDOWN, VK_ESCAPE, 0)
+    until(lambda: not user.FindWindowExW(None, None, "#32768", None), 2)
     check("WIN-8 アイコンの右クリックでメニューを出して開く", choose("O") and until(app.visible, 2))
     choose("R")
     check("WIN-9 状態をアイコンにも出す", until(lambda: tray.title == "常駐（停止中）", 2), tray.title)

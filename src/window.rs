@@ -19,6 +19,9 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemServices::MK_CONTROL;
 use windows::Win32::System::Threading::{INFINITE, SetEvent, WaitForSingleObject};
@@ -27,7 +30,7 @@ use windows::Win32::UI::Controls::RichEdit::EM_EXSETSEL;
 use windows::Win32::UI::Controls::{LIM_SMALL, LoadIconMetric};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetFocus, VK_F5};
-use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
+use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result, w};
 
@@ -57,6 +60,8 @@ const MENU_BOTTOM: usize = 3;
 const MENU_RESTART: usize = 4;
 const MENU_OPEN: usize = 5;
 const MENU_QUIT: usize = 6;
+const MENU_GITHUB: usize = 7;
+const MENU_LABEL: usize = 0;
 const MENU_SEPARATOR: (usize, PCWSTR) = (0, PCWSTR::null());
 
 const DEFAULT_SIZE: (i32, i32) = (960, 540);
@@ -109,6 +114,7 @@ pub fn run(
     signals: Signals,
     placement_path: PathBuf,
 ) -> Result<()> {
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
     let saved = placement::load(&placement_path);
     let hwnd = create(&config.window, saved)?;
     let target = Target(hwnd.0 as isize);
@@ -554,9 +560,13 @@ fn on_tray(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     match lparam.0 as u32 & 0xffff {
         NIN_SELECT | NIN_KEYSELECT => open(hwnd),
         WM_CONTEXTMENU => {
+            let version = wide(concat!("tailpane v", env!("CARGO_PKG_VERSION")));
             let items = [
                 (MENU_OPEN, w!("開く(&O)")),
                 (MENU_RESTART, w!("サーバーを再起動(&R)")),
+                MENU_SEPARATOR,
+                (MENU_LABEL, pcwstr(&version)),
+                (MENU_GITHUB, w!("GitHub を開く(&G)")),
                 MENU_SEPARATOR,
                 (MENU_QUIT, w!("終了(&X)")),
             ];
@@ -567,6 +577,7 @@ fn on_tray(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
             match chosen {
                 MENU_OPEN => open(hwnd),
                 MENU_RESTART => request(Event::Restart),
+                MENU_GITHUB => open_github(hwnd),
                 MENU_QUIT => request(Event::Quit),
                 _ => {}
             }
@@ -584,6 +595,21 @@ fn open(hwnd: HWND) {
     }
 }
 
+/// 既定のブラウザで配布元のページを開く処理
+fn open_github(hwnd: HWND) {
+    let url = wide(env!("CARGO_PKG_REPOSITORY"));
+    unsafe {
+        ShellExecuteW(
+            Some(hwnd),
+            w!("open"),
+            pcwstr(&url),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+}
+
 /// メニューの表示（戻り値は選んだ項目で、選ばなければ 0）
 fn choose(hwnd: HWND, point: POINT, items: &[(usize, PCWSTR)]) -> usize {
     unsafe {
@@ -593,6 +619,8 @@ fn choose(hwnd: HWND, point: POINT, items: &[(usize, PCWSTR)]) -> usize {
         for item in items {
             let kind = if *item == MENU_SEPARATOR {
                 MF_SEPARATOR
+            } else if item.0 == MENU_LABEL {
+                MF_STRING | MF_GRAYED
             } else {
                 MF_STRING
             };
