@@ -23,7 +23,7 @@ use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Controls::RichEdit::CHARRANGE;
 use windows::Win32::UI::Controls::RichEdit::EM_EXSETSEL;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_F5};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetFocus, SetFocus, VK_F5};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result, w};
 
@@ -143,7 +143,13 @@ pub fn run(
                 DispatchMessageW(&message);
             }
         }
-        with_app(|app| app.latest.show(!app.view.at_bottom()));
+        with_app(|app| {
+            let button = app.latest.hwnd;
+            if unsafe { GetFocus() == button && GetCapture() != button } {
+                let _ = unsafe { SetFocus(Some(app.view.hwnd)) };
+            }
+            app.latest.show(!app.view.at_bottom());
+        });
     }
     Ok(())
 }
@@ -321,7 +327,6 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
         WM_COMMAND => with_app(|app| {
             if lparam.0 == app.latest.hwnd.0 as isize {
                 app.view.scroll_to_bottom();
-                let _ = unsafe { SetFocus(Some(app.view.hwnd)) };
             }
         }),
         WM_CTLCOLORBTN => {
