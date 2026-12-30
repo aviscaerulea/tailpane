@@ -351,6 +351,7 @@ fn scroll_by_wheel(wparam: usize) -> bool {
 fn set_title(hwnd: HWND, title: &str, state: usize) {
     let suffix = match state {
         s if s == State::Stopping as usize => "（停止中）",
+        s if s == State::ShuttingDown as usize => "（シャットダウン中）",
         s if s == State::Exited as usize => "（停止）",
         _ => "",
     };

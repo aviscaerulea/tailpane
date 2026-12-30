@@ -33,6 +33,7 @@ pub enum Event {
 pub enum State {
     Running,
     Stopping,
+    ShuttingDown,
     Exited,
 }
 
@@ -130,7 +131,7 @@ impl<F: Fn(State)> Supervisor<F> {
 
     /// 停止コマンドの実行と、サーバーの終了の待機
     fn stop(&self, server: Option<Process>, mut next: Next) -> Next {
-        (self.on_state)(State::Stopping);
+        self.show_stopping(next);
         self.say("サーバーを停止する");
         let Some(stop) = self.spawn(&self.commands.stop) else {
             return self.last_request(next);
@@ -140,7 +141,10 @@ impl<F: Fn(State)> Supervisor<F> {
             loop {
                 match self.wait(&process, Some(deadline)) {
                     Waited::Exited(_) => break,
-                    Waited::Asked(asked) => next = asked,
+                    Waited::Asked(asked) => {
+                        next = asked;
+                        self.show_stopping(next);
+                    }
                     Waited::TimedOut => {
                         self.say("時間内に止まらないため強制終了する");
                         return self.last_request(next);
@@ -149,6 +153,14 @@ impl<F: Fn(State)> Supervisor<F> {
             }
         }
         self.last_request(next)
+    }
+
+    /// 停止した後の動きに応じた、停止中の状態の通知
+    fn show_stopping(&self, next: Next) {
+        (self.on_state)(match next {
+            Next::Restart => State::Stopping,
+            Next::Quit => State::ShuttingDown,
+        });
     }
 
     /// 停止の間に届いて、まだ読んでいない指示の反映
