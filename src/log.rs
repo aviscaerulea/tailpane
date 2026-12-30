@@ -213,12 +213,14 @@ impl Stream {
 
     /// 出力の終わり
     /// 改行で終わっていない行を、完成した行として渡す。
-    pub fn finish(self, log: &Log) {
-        let lines = if self.cells.is_empty() {
-            Vec::new()
-        } else {
-            vec![to_line(&self.cells)]
-        };
+    pub fn finish(mut self, log: &Log) {
+        let mut lines = Vec::new();
+        if !self.bytes.is_empty() {
+            self.read("\u{fffd}", &mut lines);
+        }
+        if !self.cells.is_empty() {
+            lines.push(to_line(&self.cells));
+        }
         log.update(self.id, lines, Line::default());
     }
 
@@ -430,6 +432,18 @@ mod tests {
         let changes = log.take();
         assert_eq!(texts(&changes), ["last"]);
         assert_eq!(changes.tail, Line::default());
+    }
+
+    #[test]
+    fn out_2_文字の途中で終わった出力を読めないバイトとして示す() {
+        let cases: [(&[u8], &str); 2] = [(b"x\xe3", "x\u{fffd}"), (b"\xe3", "\u{fffd}")];
+        for (bytes, expected) in cases {
+            let log = Log::new(100, None, None, || {});
+            let mut stream = log.open();
+            stream.feed(bytes, &log);
+            stream.finish(&log);
+            assert_eq!(texts(&log.take()), [expected]);
+        }
     }
 
     #[test]
