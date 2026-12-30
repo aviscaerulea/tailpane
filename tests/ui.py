@@ -912,12 +912,14 @@ def scene_memory():
 
 
 def scene_backlog():
-    """最小化している間にたまった、色の多い行の表示"""
-    ready = HERE / "ready"
+    """最小化している間にたまった、色の多い行の表示と、その後の追加"""
+    ready, go, added = HERE / "ready", HERE / "go", HERE / "added"
     code = (
         "import pathlib, sys, time\nline = ''.join(f'\\x1b[3{1 + i % 6}mcolor\\x1b[0m ' for i in range(20)) + '\\n'\n"
         "sys.stdout.write(line * 10000 + 'backlog-end\\n')\nsys.stdout.flush()\n"
-        f"pathlib.Path(r'{ready}').touch()\ntime.sleep(1000)\n"
+        f"pathlib.Path(r'{ready}').touch()\nwhile not pathlib.Path(r'{go}').exists(): time.sleep(.02)\n"
+        "for i in range(30): print(f'added {i}'); time.sleep(.1)\n"
+        f"pathlib.Path(r'{added}').touch()\ntime.sleep(1000)\n"
     )
     app = App(config("backlog", script("backlog", code), log="max_lines = 10000", window='show = "minimized"')).find()
     filled = until(ready.exists, 20)
@@ -926,6 +928,15 @@ def scene_backlog():
     app.show(SW_RESTORE)
     check("たまった行を表示する", filled and app.shows("backlog-end", limit=20))
     measure("たまった 1 万行を表示するのに使った CPU 時間", app.cpu_seconds() - before, 2, " 秒")
+    time.sleep(0.5)
+    before = app.cpu_seconds()
+    go.touch()
+    until(added.exists, 20)
+    time.sleep(0.5)
+    used = app.cpu_seconds() - before
+    shown = app.text()
+    check("OUT-3 上限に達したログに 30 行を足す", shown.count("added ") == 30 and shown.count("\r") == 10000, shown.count("\r"))
+    measure("上限に達したログに 30 行を足すのに使った CPU 時間", used, 0.5, " 秒")
     app.close()
 
 

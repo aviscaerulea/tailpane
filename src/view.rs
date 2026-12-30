@@ -112,8 +112,9 @@ impl View {
 
         send(self.hwnd, EM_SETREADONLY, 0, 0);
         unsafe { self.document.Freeze()? };
-        let removed = self.edit(changes);
+        let edited = self.edit(changes);
         unsafe { self.document.Unfreeze()? };
+        let removed = edited.and_then(|()| self.trim());
         send(self.hwnd, EM_SETREADONLY, 1, 0);
         if following {
             self.scroll_to_bottom();
@@ -167,8 +168,8 @@ impl View {
         send(self.hwnd, WM_VSCROLL, SB_BOTTOM.0 as usize, 0);
     }
 
-    /// 本文の書き換え（戻り値は先頭から消した文字数）
-    fn edit(&mut self, changes: Changes) -> Result<i32> {
+    /// 本文の末尾の書き換え
+    fn edit(&mut self, changes: Changes) -> Result<()> {
         let start = self.completed;
         let mut text = String::new();
         let mut spans = Vec::new();
@@ -209,7 +210,7 @@ impl View {
             }
         }
         self.tail = changes.tail;
-        self.trim()
+        Ok(())
     }
 
     /// 上限を超えた古い行の削除（戻り値は消した文字数）
