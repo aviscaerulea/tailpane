@@ -571,6 +571,10 @@ def scene_look():
     ):
         check(f"OUT-11 {name}で描く", abs(height - expected) <= expected * 0.1, f"{height} {expected}")
     check("OUT-11 指定したフォントで描く", draw("font", 'font = "Consolas"')[1][1] != plain)
+    app = App(config("symbol", SERVER, log='font = "Wingdings"')).find()
+    started = app.shows("\nup")
+    check("OUT-11 欧文の文字セットに対応しないフォントも使う", started and "がないため" not in app.text(), app.text())
+    app.close()
 
 
 def scene_paint():

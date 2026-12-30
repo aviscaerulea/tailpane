@@ -4,7 +4,10 @@ use crate::config;
 use crate::log::{Changes, Color, Line, Style};
 use std::collections::VecDeque;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINTL, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{EnumFontFamiliesExW, GetDC, LOGFONTW, ReleaseDC, TEXTMETRICW};
+use windows::Win32::Graphics::Gdi::{
+    ANSI_CHARSET, DEFAULT_CHARSET, EnumFontFamiliesExW, FONT_CHARSET, GetDC, LOGFONTW, ReleaseDC,
+    TEXTMETRICW,
+};
 use windows::Win32::System::LibraryLoader::LoadLibraryW;
 use windows::Win32::UI::Controls::RichEdit::*;
 use windows::Win32::UI::Controls::{
@@ -69,15 +72,15 @@ impl View {
             send(hwnd, EM_GETOLEINTERFACE, 0, &raw mut ole as isize);
             let document = ole.expect("msftedit は必ず返す").cast()?;
 
-            let missing = (!font_exists(hwnd, &settings.font)).then(|| settings.font.clone());
-            let font = if missing.is_some() {
-                FALLBACK_FONT
-            } else {
-                &settings.font
+            let found = font_charset(hwnd, &settings.font);
+            let missing = found.is_none().then(|| settings.font.clone());
+            let (font, charset) = match found {
+                Some(charset) => (settings.font.as_str(), charset),
+                None => (FALLBACK_FONT, ANSI_CHARSET),
             };
             let options = send(hwnd, EM_GETLANGOPTIONS, 0, 0) & !FONT_SWITCHING;
             send(hwnd, EM_SETLANGOPTIONS, 0, options);
-            set_format(hwnd, font, settings);
+            set_format(hwnd, font, charset, settings);
             send(hwnd, EM_SETBKGNDCOLOR, 0, BACKGROUND.0 as isize);
             send(hwnd, EM_EXLIMITTEXT, 0, i32::MAX as isize);
             send(hwnd, EM_SETUNDOLIMIT, 0, 0);
@@ -269,12 +272,13 @@ fn spans_length(line: &Line) -> i32 {
 }
 
 /// 文字と行の書式の設定
-fn set_format(hwnd: HWND, font: &str, settings: &config::Log) {
+fn set_format(hwnd: HWND, font: &str, charset: FONT_CHARSET, settings: &config::Log) {
     let mut chars = CHARFORMAT2W::default();
     chars.Base.cbSize = size_of::<CHARFORMAT2W>() as u32;
-    chars.Base.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR;
+    chars.Base.dwMask = CFM_FACE | CFM_CHARSET | CFM_SIZE | CFM_COLOR;
     chars.Base.yHeight = (settings.font_size * TWIPS_PER_POINT) as i32;
     chars.Base.crTextColor = FOREGROUND;
+    chars.Base.bCharSet = charset;
     copy_name(font, &mut chars.Base.szFaceName);
     send(
         hwnd,
@@ -306,35 +310,39 @@ fn set_format(hwnd: HWND, font: &str, settings: &config::Log) {
     );
 }
 
-/// フォントがこの PC にあるかの判定
-fn font_exists(hwnd: HWND, name: &str) -> bool {
+/// フォントの文字セットの検索（欧文を優先し、この PC にフォントがなければ `None`）
+fn font_charset(hwnd: HWND, name: &str) -> Option<FONT_CHARSET> {
     if name.is_empty() {
-        return false;
+        return None;
     }
     unsafe extern "system" fn found(
-        _: *const LOGFONTW,
+        font: *const LOGFONTW,
         _: *const TEXTMETRICW,
         _: u32,
         result: LPARAM,
     ) -> i32 {
-        unsafe { *(result.0 as *mut bool) = true };
-        0
+        let charset = unsafe { (*font).lfCharSet };
+        unsafe { *(result.0 as *mut Option<FONT_CHARSET>) = Some(charset) };
+        i32::from(charset != ANSI_CHARSET)
     }
-    let mut font = LOGFONTW::default();
+    let mut font = LOGFONTW {
+        lfCharSet: DEFAULT_CHARSET,
+        ..Default::default()
+    };
     copy_name(name, &mut font.lfFaceName);
-    let mut exists = false;
+    let mut charset = None::<FONT_CHARSET>;
     unsafe {
         let context = GetDC(Some(hwnd));
         EnumFontFamiliesExW(
             context,
             &font,
             Some(found),
-            LPARAM(&raw mut exists as isize),
+            LPARAM(&raw mut charset as isize),
             0,
         );
         ReleaseDC(Some(hwnd), context);
     }
-    exists
+    charset
 }
 
 /// 名前を固定長の欄へ書き込む処理（終端の 0 を残す）
