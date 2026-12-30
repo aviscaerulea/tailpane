@@ -4,6 +4,7 @@
 # 管理対象ファイル
 !/.gitignore
 !/README.md
+!/README.en.md
 !/CLAUDE.md
 !/spec.md
 !/constitution.md
@@ -15,6 +16,9 @@
 !/tailpane.example.toml
 
 # 管理対象ディレクトリ
+!/.github/
+!/.github/workflows/
+!/.github/workflows/*.yml
 !/.cargo/
 !/.cargo/config.toml
 !/src/

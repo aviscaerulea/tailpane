@@ -1,0 +1,35 @@
+# vim: set ft=yaml fenc=utf-8 ff=unix sw=2 ts=2 et :
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set version from tag
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[^"]*"', "version = `"$version`"" | Set-Content Cargo.toml -NoNewline
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Package
+        run: Compress-Archive -Path target/release/tailpane.exe, tailpane.example.toml -DestinationPath "tailpane-$env:VERSION-x64.zip"
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: tailpane-*-x64.zip
+          fail_on_unmatched_files: true
