@@ -642,7 +642,7 @@ def scene_memory():
         "    out.write(''.join(f'\\x1b[32m{part * 10000 + i:07d}\\x1b[0m ログの行が続いてもメモリは増えない 1.29 秒\\n'"
         " for i in range(10000)).encode())\n    time.sleep(.1)\nprint('flood-end')\ntime.sleep(1000)\n"
     )
-    app = App(config("memory", script("memory", code))).find()
+    app = App(config("memory", script("memory", code), log="max_lines = 10000")).find()
     peak = 0
     while not app.shows("flood-end", limit=0) and app.cpu_seconds() < 60:
         peak = max(peak, app.private_mb())

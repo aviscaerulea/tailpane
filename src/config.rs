@@ -71,7 +71,7 @@ impl Default for Log {
             font: "BIZ UDゴシック".into(),
             font_size: 11.0,
             line_spacing: 1.1,
-            max_lines: 10_000,
+            max_lines: 1_000,
         }
     }
 }
@@ -145,8 +145,8 @@ fn validate(config: &Config) -> Result<(), &'static str> {
     if config.command.start.is_empty() {
         return Err("[command] start にコマンドを書く必要がある");
     }
-    if config.log.max_lines == 0 {
-        return Err("[log] max_lines は 1 以上にする必要がある");
+    if !(1..=10_000).contains(&config.log.max_lines) {
+        return Err("[log] max_lines は 1〜10000 にする必要がある");
     }
     if !(4.0..=72.0).contains(&config.log.font_size) {
         return Err("[log] font_size は 4〜72 にする必要がある");
@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(config.log.font, "BIZ UDゴシック");
         assert_eq!(config.log.font_size, 11.0);
         assert_eq!(config.log.line_spacing, 1.1);
-        assert_eq!(config.log.max_lines, 10_000);
+        assert_eq!(config.log.max_lines, 1_000);
     }
 
     #[test]
@@ -250,6 +250,10 @@ mod tests {
                 "[command]\nstart = 'x'\n[log]\nmax_lines = 0\n",
             ),
             (
+                "many.toml",
+                "[command]\nstart = 'x'\n[log]\nmax_lines = 10001\n",
+            ),
+            (
                 "size.toml",
                 "[command]\nstart = 'x'\n[log]\nfont_size = 0\n",
             ),
@@ -261,6 +265,8 @@ mod tests {
             let error = load(&dir.write(name, text)).unwrap_err();
             assert!(error.contains(name), "{name}: {error}");
         }
+        let most = "[command]\nstart = 'x'\n[log]\nmax_lines = 10000\n";
+        assert!(load(&dir.write("most.toml", most)).is_ok());
         let path = dir.write("base.toml", "[command]\nstart = 'x'\n");
         dir.write("base.local.toml", "[log]\nfont_size = 100\n");
         assert!(load(&path).unwrap_err().contains("base.local.toml"));
