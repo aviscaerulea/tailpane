@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+# vim: set ft=python ff=unix fenc=utf-8 ts=4 sw=4 sts=4 et :
+# /// script
+# requires-python = ">=3.12"
+# ///
+#
+# ==================================================
+# tailpane の画面テスト
+# リリースビルドの tailpane.exe を、見えない別のデスクトップで動かして確かめる。
+# 利用者の画面とキー操作には触れない。場面ごとに別のプロセスで並行して実行する。
+# 検査の番号は spec.md の要件に対応する。
+#
+# 引数:
+#   sys.argv[1:]: 実行する場面の名前（省略時はすべて）
+#
+# 依存ツール:
+#   - なし（標準ライブラリのみ。Windows 専用）
+# ==================================================
+
+import ctypes as C
+import ctypes.wintypes as W
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+EXE = Path(__file__).parent.parent / "target" / "release" / "tailpane.exe"
+DESKTOP = f"tailpane-test-{os.getpid()}"
+
+WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH = 0x10, 0x0D, 0x0E
+WM_QUERYENDSESSION, WM_ENDSESSION = 0x11, 0x16
+WM_KEYDOWN, WM_CHAR, WM_VSCROLL = 0x100, 0x102, 0x115
+WM_CUT, WM_PASTE = 0x300, 0x302
+WM_RBUTTONDOWN, WM_RBUTTONUP = 0x204, 0x205
+EM_GETSEL, EM_SETSEL, EM_LINESCROLL = 0xB0, 0xB1, 0xB6
+EM_GETLINECOUNT, EM_LINEINDEX, EM_GETFIRSTVISIBLELINE = 0xBA, 0xBB, 0xCE
+SB_TOP, SB_BOTTOM, VK_F5 = 6, 7, 0x74
+SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
+LOGOFF = -0x80000000
+
+user = C.WinDLL("user32", use_last_error=True)
+gdi = C.WinDLL("gdi32")
+kernel = C.WinDLL("kernel32", use_last_error=True)
+user.SetProcessDpiAwarenessContext(C.c_void_p(-4))
+user.CreateDesktopW.restype = C.c_void_p
+kernel.CreateJobObjectW.restype = C.c_void_p
+user.SetThreadDesktop.argtypes = [C.c_void_p]
+for name in ("SendMessageW", "PostMessageW"):
+    getattr(user, name).argtypes = [W.HWND, W.UINT, C.c_size_t, C.c_ssize_t]
+user.SendMessageW.restype = C.c_ssize_t
+user.FindWindowExW.argtypes = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]
+user.FindWindowExW.restype = W.HWND
+user.GetWindowDC.argtypes = [W.HWND]
+user.GetWindowDC.restype = W.HDC
+user.ReleaseDC.argtypes = [W.HWND, W.HDC]
+gdi.CreateCompatibleDC.argtypes = [W.HDC]
+gdi.CreateCompatibleDC.restype = W.HDC
+gdi.CreateCompatibleBitmap.argtypes = [W.HDC, C.c_int, C.c_int]
+gdi.CreateCompatibleBitmap.restype = W.HBITMAP
+gdi.SelectObject.argtypes = [W.HDC, W.HGDIOBJ]
+gdi.GetDIBits.argtypes = [W.HDC, W.HBITMAP, W.UINT, W.UINT, C.c_void_p, C.c_void_p, W.UINT]
+gdi.BitBlt.argtypes = [W.HDC, *[C.c_int] * 4, W.HDC, C.c_int, C.c_int, W.DWORD]
+
+
+class StartupInfo(C.Structure):
+    """STARTUPINFOW"""
+
+    _fields_ = [
+        ("cb", W.DWORD), ("reserved", W.LPWSTR), ("desktop", W.LPWSTR), ("title", W.LPWSTR),
+        ("numbers", W.DWORD * 8), ("show", W.WORD), ("cb2", W.WORD), ("reserved2", C.c_void_p),
+        ("handles", W.HANDLE * 3),
+    ]
+
+
+class ProcessInfo(C.Structure):
+    """PROCESS_INFORMATION"""
+
+    _fields_ = [("process", W.HANDLE), ("thread", W.HANDLE), ("pid", W.DWORD), ("tid", W.DWORD)]
+
+
+class Memory(C.Structure):
+    """PROCESS_MEMORY_COUNTERS_EX"""
+
+    _fields_ = [("cb", W.DWORD), ("faults", W.DWORD), ("sizes", C.c_size_t * 8), ("private", C.c_size_t)]
+
+
+class App:
+    """見えないデスクトップで動かす tailpane"""
+
+    def __init__(self, config):
+        startup = StartupInfo(cb=C.sizeof(StartupInfo), desktop=DESKTOP)
+        info = ProcessInfo()
+        line = C.create_unicode_buffer(f'"{EXE}" "{config}"')
+        made = kernel.CreateProcessW(None, line, None, None, False, 0, None, None, C.byref(startup), C.byref(info))
+        assert made, C.get_last_error()
+        self.process, self.pid = W.HANDLE(info.process), info.pid
+
+    def find(self):
+        """ウィンドウが現れるまでの待機"""
+        assert until(self._found, 5), "ウィンドウが現れない"
+        self.view = user.FindWindowExW(self.window, None, "RICHEDIT50W", None)
+        return self
+
+    def _found(self):
+        """表示中のウィンドウの検索"""
+        self.window, pid = None, W.DWORD()
+        while found := user.FindWindowExW(None, self.window, "tailpane", None):
+            self.window = found
+            user.GetWindowThreadProcessId(W.HWND(found), C.byref(pid))
+            if pid.value == self.pid and user.IsWindowVisible(W.HWND(found)):
+                return True
+        return False
+
+    def send(self, message, wparam=0, lparam=0):
+        """表示部品へのメッセージの送信"""
+        return user.SendMessageW(self.view, message, wparam, lparam)
+
+    def text(self):
+        """ログの全文"""
+        return read_text(self.view)
+
+    def title(self):
+        """ウィンドウのタイトル"""
+        return read_text(self.window)
+
+    def shows(self, text, count=1, limit=8):
+        """文字列が指定の数だけ現れるまでの待機"""
+        return until(lambda: self.text().count(text) >= count, limit)
+
+    def top_line(self):
+        """画面の先頭にある行"""
+        start = self.send(EM_LINEINDEX, self.send(EM_GETFIRSTVISIBLELINE))
+        return self.text().replace("\r\n", "\r")[start:start + 11]
+
+    def lines_below(self):
+        """画面の下に隠れている行の数"""
+        height = client_height(self.view)
+        shown = height // self.line_height()
+        return self.send(EM_GETLINECOUNT) - self.send(EM_GETFIRSTVISIBLELINE) - shown
+
+    def line_height(self):
+        """1 行の高さ"""
+        dpi = user.GetDpiForWindow(W.HWND(self.window))
+        return round(17 * dpi / 96)
+
+    def rect(self):
+        """ウィンドウの範囲"""
+        area = W.RECT()
+        user.GetWindowRect(W.HWND(self.window), C.byref(area))
+        return area.left, area.top, area.right, area.bottom
+
+    def move(self, width, height):
+        """大きさの変更"""
+        user.MoveWindow(W.HWND(self.window), 100, 100, width, height, True)
+        time.sleep(0.4)
+
+    def show(self, command):
+        """最大化や最小化の切り替え"""
+        user.ShowWindow(W.HWND(self.window), command)
+        time.sleep(0.4)
+
+    def close(self, limit=5):
+        """ウィンドウを閉じた後の終了の待機"""
+        user.PostMessageW(self.window, WM_CLOSE, 0, 0)
+        return self.exited(limit)
+
+    def exited(self, limit=5):
+        """プロセスの終了の待機"""
+        return kernel.WaitForSingleObject(self.process, int(limit * 1000)) == 0
+
+    def cpu_seconds(self):
+        """使った CPU 時間"""
+        times = [W.FILETIME() for _ in range(4)]
+        kernel.GetProcessTimes(self.process, *[C.byref(value) for value in times])
+        return sum((value.dwHighDateTime << 32 | value.dwLowDateTime) / 1e7 for value in times[2:])
+
+    def private_mb(self):
+        """私有メモリの量"""
+        memory = Memory(cb=C.sizeof(Memory))
+        kernel.K32GetProcessMemoryInfo(self.process, C.byref(memory), memory.cb)
+        return memory.private / 1e6
+
+    def blank_below(self):
+        """実際に描いた画面の、最後の文字から下端までの画素数"""
+        width, height = 200, client_height(self.view)
+        source = user.GetWindowDC(self.view)
+        target = gdi.CreateCompatibleDC(source)
+        bitmap = gdi.CreateCompatibleBitmap(source, width, height)
+        gdi.SelectObject(target, bitmap)
+        gdi.BitBlt(target, 0, 0, width, height, source, 0, 0, 0xCC0020)
+        header = C.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32, *[0] * 6) + bytes(16))
+        pixels = C.create_string_buffer(width * height * 4)
+        gdi.GetDIBits(target, bitmap, 0, height, pixels, header, 0)
+        user.ReleaseDC(self.view, source)
+        gdi.DeleteDC(W.HDC(target))
+        gdi.DeleteObject(W.HGDIOBJ(bitmap))
+        rows = (pixels.raw[y * width * 4:(y + 1) * width * 4:4] for y in range(height))
+        return height - max((y for y, row in enumerate(rows) if max(row) > 100), default=0)
+
+
+def monitors():
+    """すべての画面の範囲"""
+    areas = []
+
+    @C.WINFUNCTYPE(W.BOOL, W.HMONITOR, W.HDC, C.POINTER(W.RECT), W.LPARAM)
+    def add(_monitor, _context, area, _data):
+        areas.append((area[0].left, area[0].top, area[0].right, area[0].bottom))
+        return True
+
+    user.EnumDisplayMonitors(None, None, add, 0)
+    return areas
+
+
+def client_height(window):
+    """ウィンドウの中の高さ"""
+    area = W.RECT()
+    user.GetClientRect(W.HWND(window), C.byref(area))
+    return area.bottom
+
+
+def read_text(window):
+    """ウィンドウの文字列"""
+    length = user.SendMessageW(window, WM_GETTEXTLENGTH, 0, 0)
+    buffer = C.create_unicode_buffer(length + 2)
+    user.SendMessageW(window, WM_GETTEXT, length + 1, C.addressof(buffer))
+    return buffer.value
+
+
+def static_texts(dialog):
+    """ダイアログの文字列"""
+    texts, child = [], None
+    while child := user.FindWindowExW(dialog, child, "Static", None):
+        texts.append(read_text(child))
+    return texts
+
+
+def until(condition, limit):
+    """条件が成り立つまでの待機"""
+    end = time.monotonic() + limit
+    while not (result := condition()) and time.monotonic() < end:
+        time.sleep(0.03)
+    return result
+
+
+def check(name, passed, detail=""):
+    """1 件の検査の記録"""
+    global failed
+    failed |= not passed
+    print(f"{'PASS' if passed else 'FAIL'} {name} {'' if passed else detail}".rstrip(), flush=True)
+
+
+def config(name, command, log="", window=""):
+    """設定ファイルの作成"""
+    path = HERE / f"{name}.toml"
+    path.write_text(f"[window]\n{window}\n[log]\n{log}\n[command]\n{command}\n", encoding="utf-8")
+    return path
+
+
+def script(name, text):
+    """Python のスクリプトを動かす start の作成"""
+    path = HERE / f"{name}.py"
+    path.write_text(text, encoding="utf-8")
+    return f"start = 'python -X utf8 -u \"{path}\"'"
+
+
+SERVER = "start = 'echo up& ping -n 1000 127.0.0.1 >nul'"
+ROWS = "import sys, time, pathlib\ndef rows(a, b, gap=0):\n    for i in range(a, b): print('row %07d' % i); time.sleep(gap)\n"
+
+
+def scene_output():
+    """出力の表示と待機中の負荷"""
+    stamp = "print('stamp', time.time())\ntime.sleep(1000)\n"
+    app = App(config("output", script("output", "import time\ntime.sleep(.5)\n" + stamp), window='title = "試験"')).find()
+    shown = app.shows("stamp ")
+    delay = time.time() - float(app.text().split("stamp ")[1].split()[0]) if shown else None
+    check("OUT-1 1 秒以内に表示する", shown and delay < 1, delay)
+    check("WIN-1 設定したタイトルを出す", app.title() == "試験", app.title())
+    console, visible = None, []
+    while console := user.FindWindowExW(None, console, "ConsoleWindowClass", None):
+        visible += [console] * bool(user.IsWindowVisible(W.HWND(console)))
+    check("RUN-8 コンソールのウィンドウを出さない", not visible, visible)
+    size = len(app.text())
+    for char in "abc\r\x08\x16\x18":
+        app.send(WM_CHAR, ord(char))
+    for message in (WM_CUT, WM_PASTE):
+        app.send(message)
+    check("OUT-10 入力を受け付けない", len(app.text()) == size)
+    app.send(EM_SETSEL, 0, 7)
+    check("OUT-10 選択できる", app.send(EM_GETSEL) == 7 << 16)
+    before = app.cpu_seconds()
+    time.sleep(10)
+    used = app.cpu_seconds() - before
+    check("OUT-13 出力がない間は CPU を使わない", used <= 0.02, used)
+    check("END-3 停止コマンドがなくても閉じる", app.close())
+
+
+def scene_scroll():
+    """行数の上限とスクロール"""
+    go = HERE / "go"
+    code = ROWS + f"rows(0, 700)\nwhile not pathlib.Path(r'{go}').exists(): time.sleep(.02)\nrows(700, 800, .005)\nprint('last')\ntime.sleep(1000)\n"
+    app = App(config("scroll", script("scroll", code), log="max_lines = 500")).find()
+    app.shows("row 0000699")
+    time.sleep(0.3)
+    check("OUT-3 上限の行数だけ残す", app.text().count("row") == 500, app.text().count("row"))
+    check("OUT-8 末尾に追従する", app.lines_below() <= 2, app.lines_below())
+    app.send(EM_LINESCROLL, 0, -250)
+    top = app.top_line()
+    go.touch()
+    app.shows("last")
+    time.sleep(0.3)
+    check("OUT-9 さかのぼった位置を保つ", app.top_line() == top, f"{top} -> {app.top_line()}")
+    app.send(WM_VSCROLL, SB_BOTTOM)
+    check("OUT-8 末尾へ戻れる", app.lines_below() <= 2, app.lines_below())
+    app.close()
+
+
+def scene_paint():
+    """流れている間の描画"""
+    code = ROWS + "rows(0, 697)\ntime.sleep(.3)\nrows(697, 760, .03)\nprint('last')\ntime.sleep(1000)\n"
+    app = App(config("paint", script("paint", code), log="max_lines = 500")).find()
+    app.shows("row 0000700")
+    blanks = set()
+    while not app.shows("last", limit=0):
+        blanks.add(app.blank_below())
+    check("OUT-8 流れている間も下端まで描く", blanks and max(blanks) <= 3 * app.line_height(), blanks)
+    app.close()
+
+
+def scene_resize():
+    """大きさの変更と最小化"""
+    code = ROWS + "rows(0, 100)\nrows(100, 180, .05)\nprint('last')\ntime.sleep(1000)\n"
+    server = script("resize", code)
+    app = App(config("resize", server)).find()
+    app.shows("row 0000099")
+    for name, change in (
+        ("縮めた後", lambda: app.move(700, 300)),
+        ("広げた後", lambda: app.move(700, 600)),
+        ("最小化から戻した後", lambda: (app.show(SW_MINIMIZE), app.show(SW_RESTORE))),
+    ):
+        change()
+        check(f"OUT-8 {name}も追従する", app.lines_below() <= 2, app.lines_below())
+    app.shows("last")
+    app.send(WM_VSCROLL, SB_TOP)
+    app.move(700, 420)
+    check("OUT-9 大きさを変えても位置を保つ", app.send(EM_GETFIRSTVISIBLELINE) == 0)
+    app.close()
+    app = App(config("minimized", server, window='show = "minimized"')).find()
+    check("WIN-3 最小化して始める", bool(user.IsIconic(W.HWND(app.window))))
+    time.sleep(1)
+    app.show(SW_RESTORE)
+    check("OUT-8 最小化して始めても追従する", app.lines_below() <= 2, app.lines_below())
+    app.close()
+
+
+def scene_failure():
+    """サーバーの終了と設定の誤り"""
+    app = App(config("exit", "start = 'echo dying& exit 3'", log='font = "No Such Font"')).find()
+    check("OUT-12 ないフォントを知らせる", app.shows("No Such Font"))
+    check("RUN-3 終了コードを示す", app.shows("終了コード 3"))
+    check("RUN-3 WIN-1 停止を示して残る", until(lambda: app.title().endswith("（停止）"), 2), app.title())
+    user.PostMessageW(app.view, WM_KEYDOWN, VK_F5, 0)
+    check("RUN-7 F5 で再起動する", app.shows("終了コード 3", count=2))
+    check("終了した後も閉じられる", app.close())
+    broken = HERE / "broken.toml"
+    broken.write_text("[command", encoding="utf-8")
+    for name, path in (("CFG-5 誤った設定", broken), ("CFG-4 ない設定", HERE / "none.toml")):
+        app = App(path)
+        dialog = until(lambda: user.FindWindowExW(None, None, "#32770", "tailpane"), 5)
+        shown = until(lambda: path.name in " ".join(static_texts(dialog)), 3)
+        check(f"{name}のパスを示す", shown, static_texts(dialog))
+        user.PostMessageW(dialog, WM_CLOSE, 0, 0)
+        check(f"{name}で終了する", app.exited())
+
+
+def scene_lifecycle():
+    """再起動、終了、位置の復元"""
+    mark = HERE / "stopped.txt"
+    stops = lambda: mark.read_text().count("x") if mark.exists() else 0
+    command = f"{SERVER}\nstop = 'echo x>>\"{mark}\"'\nstop_timeout_sec = 1"
+    path = config("lifecycle", command)
+    app = App(path).find()
+    app.shows("\rup")
+    check("RUN-6 2 つ目はすぐ終わる", App(path).exited(2))
+    check("RUN-6 同じウィンドウで再起動する", app.shows("> echo up", count=2) and stops() == 1, stops())
+    user.MoveWindow(W.HWND(app.window), 140, 90, 700, 420, True)
+    normal = app.rect()
+    check("END-1 END-2 停止コマンドの後に閉じる", app.close() and stops() == 2, stops())
+    app = App(path).find()
+    check("WIN-2 位置と大きさを戻す", app.rect() == normal, f"{normal} {app.rect()}")
+    app.show(SW_MAXIMIZE)
+    app.close()
+    app = App(path).find()
+    check("WIN-2 最大化を戻す", bool(user.IsZoomed(W.HWND(app.window))))
+    app.show(SW_RESTORE)
+    check("WIN-2 最大化の前の大きさも戻す", app.rect() == normal, f"{normal} {app.rect()}")
+    before = stops()
+    user.SendMessageW(app.window, WM_QUERYENDSESSION, 0, LOGOFF)
+    user.SendMessageW(app.window, WM_ENDSESSION, 1, LOGOFF)
+    check("END-5 サインアウトで停止コマンドを実行する", stops() == before + 1, stops())
+    kernel.TerminateProcess(app.process, 1)
+    beat = HERE / "beat"
+    code = f"import time, pathlib\nwhile True: pathlib.Path(r'{beat}').write_text(str(time.time())); time.sleep(.05)\n"
+    app = App(config("orphan", script("orphan", code))).find()
+    until(beat.exists, 5)
+    kernel.TerminateProcess(app.process, 1)
+    time.sleep(0.5)
+    last = beat.read_text()
+    time.sleep(0.5)
+    check("END-6 強制終了で子も終わる", beat.read_text() == last)
+
+
+def scene_menu():
+    """右クリックのメニュー"""
+    app = App(config("menu", SERVER)).find()
+    app.shows("\rup")
+    menu = lambda: user.FindWindowExW(None, None, "#32768", None)
+    for message in (WM_RBUTTONDOWN, WM_RBUTTONUP):
+        user.PostMessageW(app.view, message, 0, 40 << 16 | 40)
+    check("RUN-7 右クリックでメニューが出る", until(menu, 2))
+    user.PostMessageW(app.window, WM_KEYDOWN, ord("R"), 0)
+    check("RUN-7 メニューから再起動する", app.shows("> echo up", count=2, limit=4))
+    app.close()
+
+
+def scene_monitors():
+    """画面ごとの位置の復元"""
+    areas = monitors()
+    path = config("monitors", SERVER)
+    for number, (left, top, _, _) in enumerate(areas, 1):
+        app = App(path).find()
+        app.show(SW_RESTORE)
+        for _ in range(2):
+            user.MoveWindow(W.HWND(app.window), left + 60, top + 60, 800, 500, True)
+            time.sleep(0.3)
+        normal = app.rect()
+        app.close()
+        app = App(path).find()
+        check(f"WIN-2 画面 {number}/{len(areas)} の位置と大きさを戻す", app.rect() == normal, f"{normal} {app.rect()}")
+        app.show(SW_MAXIMIZE)
+        maximized = app.rect()
+        app.close()
+        app = App(path).find()
+        check(f"WIN-2 画面 {number}/{len(areas)} の最大化を戻す", app.rect() == maximized, f"{maximized} {app.rect()}")
+        app.show(SW_RESTORE)
+        check(f"WIN-2 画面 {number}/{len(areas)} の最大化の前へ戻す", app.rect() == normal, f"{normal} {app.rect()}")
+        app.close()
+
+
+def scene_memory():
+    """大量の出力でのメモリ"""
+    code = (
+        "import sys, time\nout = sys.stdout.buffer\nfor part in range(100):\n"
+        "    out.write(''.join(f'\\x1b[32m{part * 10000 + i:07d}\\x1b[0m ログの行が続いてもメモリは増えない 1.29 秒\\n'"
+        " for i in range(10000)).encode())\n    time.sleep(.1)\nprint('flood-end')\ntime.sleep(1000)\n"
+    )
+    app = App(config("memory", script("memory", code))).find()
+    peak = 0
+    while not app.shows("flood-end", limit=0) and app.cpu_seconds() < 60:
+        peak = max(peak, app.private_mb())
+        time.sleep(1)
+    check("OUT-3 100 万行を流し終える", app.shows("flood-end"))
+    check("OUT-13 メモリを 50MB 以下に保つ", 0 < peak <= 50, peak)
+    app.close()
+
+
+SCENES = {name.removeprefix("scene_"): scene for name, scene in globals().copy().items() if name.startswith("scene_")}
+
+
+def tie_children():
+    """この場面が終わったとき、起動したプロセスも必ず終わらせる設定"""
+    job = W.HANDLE(kernel.CreateJobObjectW(None, None))
+    limits = C.create_string_buffer(144)
+    struct.pack_into("<I", limits, 16, 0x2000)
+    assert kernel.SetInformationJobObject(job, 9, limits, 144), C.get_last_error()
+    assert kernel.AssignProcessToJobObject(job, W.HANDLE(-1)), C.get_last_error()
+
+
+def run_scene(name):
+    """見えないデスクトップでの 1 場面の実行"""
+    tie_children()
+    desktop = user.CreateDesktopW(DESKTOP, None, None, 0, 0x10000000, None)
+    assert desktop and user.SetThreadDesktop(desktop), C.get_last_error()
+    SCENES[name]()
+    return failed
+
+
+failed = False
+if len(sys.argv) == 3 and sys.argv[1] == "--scene":
+    with tempfile.TemporaryDirectory(prefix="tailpane-ui-", ignore_cleanup_errors=True) as folder:
+        HERE = Path(folder)
+        os.environ["LOCALAPPDATA"] = folder
+        sys.exit(run_scene(sys.argv[2]))
+
+runs = {
+    name: subprocess.Popen(
+        [sys.executable, "-X", "utf8", __file__, "--scene", name],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+    )
+    for name in sys.argv[1:] or SCENES
+}
+for name, run in runs.items():
+    try:
+        output, _ = run.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        run.kill()
+        output = f"{run.communicate()[0]}FAIL 60 秒以内に終わらない\n"
+    print(f"== {name}\n{output}", end="")
+sys.exit(any(run.returncode for run in runs.values()))
