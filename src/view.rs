@@ -126,7 +126,11 @@ impl View {
 
     /// 大きさの変更
     /// 末尾を表示していれば、次の `apply` で末尾へ戻す。
+    /// 高さが 0 なら、表示位置を保つために何も変えない。
     pub fn resize(&mut self, width: i32, height: i32) {
+        if height == 0 {
+            return;
+        }
         self.pinned = self.at_bottom();
         let _ = unsafe { MoveWindow(self.hwnd, 0, 0, width, height, true) };
     }

@@ -602,6 +602,11 @@ def scene_resize():
     app.send(WM_VSCROLL, SB_TOP)
     app.move(700, 420)
     check("OUT-9 大きさを変えても位置を保つ", app.send(EM_GETFIRSTVISIBLELINE) == 0)
+    app.move(700, 1)
+    collapsed = client_height(app.window) == 0
+    app.move(700, 420)
+    first = app.send(EM_GETFIRSTVISIBLELINE)
+    check("OUT-9 タイトルバーだけの高さまで縮めて戻しても位置を保つ", collapsed and first == 0, f"{collapsed} {first}")
     app.close()
     app = App(config("minimized", server, window='show = "minimized"')).find()
     check("WIN-3 最小化して始める", bool(user.IsIconic(W.HWND(app.window))))
