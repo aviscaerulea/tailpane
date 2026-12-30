@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
+use std::time::Duration;
 use windows::Win32::Foundation::{
     HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM,
 };
@@ -46,6 +47,7 @@ const RESIZE_TIMER: usize = 2;
 const TRAY_TIMER: usize = 3;
 const TRAY_RETRY_INTERVAL_MS: u32 = 1000;
 const TRAY_RETRY_LIMIT: u32 = 60;
+const STOPPING_INTERVAL: Duration = Duration::from_millis(10);
 const FLUSH_INTERVAL_MS: u32 = 100;
 
 const KEY_REPEATED: isize = 1 << 30;
@@ -417,13 +419,15 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
         WM_ENDSESSION if wparam.0 != 0 => {
             // Windows は、表示中のウィンドウがないアプリの終了処理を 5 秒で打ち切る
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+            let mut supervisor = None;
             with_app(|app| {
                 save_placement(hwnd, &app.placement_path);
                 let _ = app.sender.send(Event::Quit);
-                if let Some(supervisor) = app.supervisor.take() {
-                    let _ = supervisor.join();
-                }
+                supervisor = app.supervisor.take();
             });
+            if let Some(supervisor) = supervisor {
+                wait_stopped(supervisor);
+            }
         }
         WM_DESTROY => {
             with_app(|app| {
@@ -457,6 +461,27 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
     LRESULT(0)
+}
+
+/// ログとタイトルの表示を続けながらの、サーバーの停止の待機（ほかの指示は後に残す）
+fn wait_stopped(supervisor: JoinHandle<()>) {
+    const SHOWN: [(u32, u32); 3] = [
+        (WM_LOG, WM_STATE),
+        (WM_TIMER, WM_TIMER),
+        (WM_PAINT, WM_PAINT),
+    ];
+    let mut message = MSG::default();
+    while !supervisor.is_finished() {
+        for (first, last) in SHOWN {
+            unsafe {
+                if PeekMessageW(&mut message, None, first, last, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            }
+        }
+        std::thread::sleep(STOPPING_INTERVAL);
+    }
+    let _ = supervisor.join();
 }
 
 /// ホイールの回転の反映（Ctrl を押している間は、標準の拡大と縮小に任せる）

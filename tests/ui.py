@@ -684,6 +684,14 @@ def scene_lifecycle():
     user.SendMessageW(app.window, WM_ENDSESSION, 1, LOGOFF)
     check("END-5 サインアウトで停止コマンドを実行する", stops() == before + 1, stops())
     kernel.TerminateProcess(app.process, 1)
+    slow = f"{SERVER}\nstop = 'echo stopping& ping -n 3 127.0.0.1 >nul'\nstop_timeout_sec = 3"
+    app = App(config("signout", slow)).find()
+    app.shows("\nup")
+    user.PostMessageW(app.window, WM_ENDSESSION, 1, LOGOFF)
+    shown = until(lambda: app.title().endswith("（シャットダウン中）"), 2)
+    check("WIN-1 サインアウトの間もシャットダウン中と示す", shown and not app.exited(0), app.title())
+    check("OUT-1 サインアウトの間も停止コマンドの出力を示す", app.shows("\nstopping", limit=1) and not app.exited(0))
+    app.exited()
     beat = HERE / "beat"
     code = f"import time, pathlib\nwhile True: pathlib.Path(r'{beat}').write_text(str(time.time())); time.sleep(.05)\n"
     app = App(config("orphan", script("orphan", code))).find()
