@@ -125,7 +125,10 @@ fn identity(path: &Path) -> String {
     let hash = text.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = Path::new(&text)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy();
     format!("{stem}-{hash:016x}")
 }
 
@@ -193,6 +196,7 @@ mod tests {
     fn win_2_設定ファイルごとに名前を分ける() {
         let id = |path: &str| identity(Path::new(path));
         assert_eq!(id("D:/a/x.toml"), id("d:/A/x.toml"));
+        assert_eq!(id("D:/a/X.toml"), id("D:/a/x.toml"));
         assert_ne!(id("D:/a/x.toml"), id("D:/b/x.toml"));
         assert!(id("D:/a/x.toml").starts_with("x-"));
     }
