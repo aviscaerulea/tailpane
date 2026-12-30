@@ -37,6 +37,7 @@ pub struct Command {
 pub struct Window {
     pub title: String,
     pub show: Show,
+    pub tray: bool,
 }
 
 /// 起動時のウィンドウの出し方
@@ -65,6 +66,7 @@ impl Default for Window {
         Self {
             title: "tailpane".into(),
             show: Show::Inactive,
+            tray: true,
         }
     }
 }
@@ -212,6 +214,7 @@ mod tests {
         assert_eq!(config.command.stop, "");
         assert_eq!(config.command.stop_timeout_sec, 30);
         assert_eq!(config.window.title, "tailpane");
+        assert!(config.window.tray);
         assert_eq!(config.window.show, Show::Inactive);
         assert_eq!(config.log.font, "BIZ UDゴシック");
         assert_eq!(config.log.font_size, 11.0);

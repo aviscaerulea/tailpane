@@ -1,10 +1,11 @@
 //! メインウィンドウと、画面側の処理の流れ。
 
-use crate::config::{Command, Config, Show};
+use crate::config::{self, Command, Config, Show};
 use crate::latest::LatestButton;
 use crate::log::{Line, Log, Style};
 use crate::placement::{self, Placement};
 use crate::server::{self, Event, State};
+use crate::tray::{self, Tray};
 use crate::view::{BACKGROUND, View, pcwstr, wide};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -22,8 +23,10 @@ use windows::Win32::System::SystemServices::MK_CONTROL;
 use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Controls::RichEdit::CHARRANGE;
 use windows::Win32::UI::Controls::RichEdit::EM_EXSETSEL;
+use windows::Win32::UI::Controls::{LIM_SMALL, LoadIconMetric};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetFocus, SetFocus, VK_F5};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetFocus, VK_F5};
+use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result, w};
 
@@ -33,6 +36,10 @@ const WM_LOG: u32 = WM_APP;
 const WM_STATE: u32 = WM_APP + 1;
 const WM_DONE: u32 = WM_APP + 2;
 const WM_RESTART: u32 = WM_APP + 3;
+const WM_STOP: u32 = WM_APP + 4;
+const WM_TRAY: u32 = WM_APP + 5;
+
+const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 const FLUSH_TIMER: usize = 1;
 const FLUSH_INTERVAL_MS: u32 = 100;
@@ -41,11 +48,15 @@ const MENU_COPY: usize = 1;
 const MENU_SELECT_ALL: usize = 2;
 const MENU_BOTTOM: usize = 3;
 const MENU_RESTART: usize = 4;
+const MENU_OPEN: usize = 5;
+const MENU_QUIT: usize = 6;
+const MENU_SEPARATOR: (usize, PCWSTR) = (0, PCWSTR::null());
 
 const DEFAULT_SIZE: (i32, i32) = (960, 540);
 
 /// 開いているウィンドウの状態
 struct App {
+    tray: Option<Tray>,
     view: View,
     latest: LatestButton,
     log: Arc<Log>,
@@ -72,17 +83,23 @@ impl Target {
     }
 }
 
-/// ウィンドウを開き、閉じるまでサーバーを動かす処理
-/// `restart_signal` が立つたびにサーバーを再起動する。
+/// 別のプロセスから届く合図
+pub struct Signals {
+    pub restart: HANDLE,
+    pub quit: HANDLE,
+}
+
+/// ウィンドウを開き、終了を求められるまでサーバーを動かす処理
+/// `signals.restart` が立つたびにサーバーを再起動し、`signals.quit` が立つと終了する。
 pub fn run(
     config: Config,
     dir: PathBuf,
     reload: impl Fn() -> std::result::Result<Command, String> + Send + 'static,
-    restart_signal: HANDLE,
+    signals: Signals,
     placement_path: PathBuf,
 ) -> Result<()> {
     let saved = placement::load(&placement_path);
-    let hwnd = create(&config.window.title, saved)?;
+    let hwnd = create(&config.window, saved)?;
     let target = Target(hwnd.0 as isize);
     let (view, missing_font) = View::new(hwnd, &config.log)?;
 
@@ -113,9 +130,18 @@ pub fn run(
         target.post(WM_DONE, 0);
     });
 
+    let resident = config.window.tray;
+    let tray = if resident {
+        let instance = unsafe { GetModuleHandleW(None)? }.into();
+        let icon = unsafe { LoadIconMetric(Some(instance), ICON, LIM_SMALL)? };
+        Some(Tray::new(hwnd, WM_TRAY, icon, &config.window.title))
+    } else {
+        None
+    };
     let title = config.window.title;
     let supervisor = Some(supervisor);
     let app = App {
+        tray,
         view,
         latest,
         log,
@@ -126,14 +152,16 @@ pub fn run(
         placement_path,
     };
     APP.set(Some(app));
-    show(hwnd, config.window.show, saved);
+    show(hwnd, config.window.show, saved, resident);
 
-    let signal = restart_signal.0 as isize;
-    std::thread::spawn(move || {
-        while unsafe { WaitForSingleObject(HANDLE(signal as _), INFINITE) } == WAIT_OBJECT_0 {
-            target.post(WM_RESTART, 0);
-        }
-    });
+    for (signal, message) in [(signals.restart, WM_RESTART), (signals.quit, WM_STOP)] {
+        let signal = signal.0 as isize;
+        std::thread::spawn(move || {
+            while unsafe { WaitForSingleObject(HANDLE(signal as _), INFINITE) } == WAIT_OBJECT_0 {
+                target.post(message, 0);
+            }
+        });
+    }
 
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
@@ -150,7 +178,7 @@ pub fn run(
         with_app(|app| {
             let button = app.latest.hwnd;
             if unsafe { GetFocus() == button && GetCapture() != button } {
-                let _ = unsafe { SetFocus(Some(app.view.hwnd)) };
+                app.view.focus();
             }
             app.latest.show(!app.view.at_bottom());
         });
@@ -158,8 +186,8 @@ pub fn run(
     Ok(())
 }
 
-/// 表示前のウィンドウの作成
-fn create(title: &str, saved: Option<Placement>) -> Result<HWND> {
+/// 表示前のウィンドウの作成（常駐するときは、隠した親を持たせてタスクバーに出さない）
+fn create(settings: &config::Window, saved: Option<Placement>) -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
@@ -188,11 +216,16 @@ fn create(title: &str, saved: Option<Placement>) -> Result<HWND> {
                 scale(DEFAULT_SIZE.1),
             ),
         };
+        let owner = if settings.tray {
+            Some(create_owner()?)
+        } else {
+            None
+        };
         let style = WS_OVERLAPPEDWINDOW & !WS_MAXIMIZEBOX;
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             class.lpszClassName,
-            pcwstr(&wide(title)),
+            pcwstr(&wide(&settings.title)),
             if maximized {
                 style | WS_MAXIMIZE
             } else {
@@ -202,7 +235,7 @@ fn create(title: &str, saved: Option<Placement>) -> Result<HWND> {
             top,
             width,
             height,
-            None,
+            owner,
             None,
             Some(instance),
             None,
@@ -218,10 +251,56 @@ fn create(title: &str, saved: Option<Placement>) -> Result<HWND> {
     }
 }
 
-/// 前回の位置での表示
-fn show(hwnd: HWND, show: Show, saved: Option<Placement>) {
+/// 表示しない親ウィンドウの作成
+fn create_owner() -> Result<HWND> {
+    unsafe {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(on_owner_message),
+            hInstance: GetModuleHandleW(None)?.into(),
+            lpszClassName: w!("tailpane-owner"),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class.lpszClassName,
+            None,
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(class.hInstance),
+            None,
+        )
+    }
+}
+
+/// 親ウィンドウへのメッセージの処理
+extern "system" fn on_owner_message(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // Windows は、全ウィンドウ宛てのメッセージを、親を持つウィンドウには届けない
+    if tray::is_recreated(message) {
+        with_app(|app| {
+            if let Some(tray) = &app.tray {
+                tray.add();
+            }
+        });
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+/// 前回の位置での表示（常駐していて最小化で始めるときは、隠したままにする）
+fn show(hwnd: HWND, show: Show, saved: Option<Placement>, resident: bool) {
     let maximized = saved.is_some_and(|saved| saved.maximized);
     let command = match (show, maximized) {
+        (Show::Minimized, _) if resident => SW_HIDE,
         (Show::Minimized, _) => SW_SHOWMINNOACTIVE,
         (Show::Inactive, true) => SW_SHOWNA,
         (Show::Inactive, false) => SW_SHOWNOACTIVATE,
@@ -284,32 +363,46 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER => {
             let _ = unsafe { KillTimer(Some(hwnd), FLUSH_TIMER) };
-            if !unsafe { IsIconic(hwnd) }.as_bool() {
+            if unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } {
                 with_app(|app| {
                     app.waiting.store(false, Ordering::Release);
                     let _ = app.view.apply(app.log.take());
                 });
             }
         }
-        WM_STATE => with_app(|app| set_title(hwnd, &app.title, wparam.0)),
-        WM_RESTART => with_app(|app| {
-            let _ = app.sender.send(Event::Restart);
-        }),
-        WM_CLOSE => with_app(|app| {
-            let _ = app.sender.send(Event::Quit);
-        }),
+        WM_STATE => with_app(|app| set_title(hwnd, app, wparam.0)),
+        WM_RESTART => request(Event::Restart),
+        WM_STOP => request(Event::Quit),
+        WM_TRAY => on_tray(hwnd, wparam, lparam),
+        WM_CLOSE if is_resident() => {
+            let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+        }
+        WM_CLOSE => request(Event::Quit),
+        WM_SIZE if wparam.0 == SIZE_MINIMIZED as usize && is_resident() => {
+            let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+        }
+        WM_SHOWWINDOW if wparam.0 != 0 => {
+            unsafe { SetTimer(Some(hwnd), FLUSH_TIMER, FLUSH_INTERVAL_MS, None) };
+        }
         WM_DONE => {
             let _ = unsafe { DestroyWindow(hwnd) };
         }
-        WM_ENDSESSION if wparam.0 != 0 => with_app(|app| {
-            save_placement(hwnd, &app.placement_path);
-            let _ = app.sender.send(Event::Quit);
-            if let Some(supervisor) = app.supervisor.take() {
-                let _ = supervisor.join();
-            }
-        }),
+        WM_ENDSESSION if wparam.0 != 0 => {
+            // Windows は、表示中のウィンドウがないアプリの終了処理を 5 秒で打ち切る
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+            with_app(|app| {
+                save_placement(hwnd, &app.placement_path);
+                let _ = app.sender.send(Event::Quit);
+                if let Some(supervisor) = app.supervisor.take() {
+                    let _ = supervisor.join();
+                }
+            });
+        }
         WM_DESTROY => {
-            with_app(|app| save_placement(hwnd, &app.placement_path));
+            with_app(|app| {
+                app.tray = None;
+                save_placement(hwnd, &app.placement_path);
+            });
             unsafe { PostQuitMessage(0) };
         }
         WM_SIZE if wparam.0 != SIZE_MINIMIZED as usize => with_app(|app| {
@@ -318,11 +411,7 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
             app.latest.place(width as i32, height as i32);
             unsafe { SetTimer(Some(hwnd), FLUSH_TIMER, FLUSH_INTERVAL_MS, None) };
         }),
-        WM_SETFOCUS => {
-            if let Some(view) = view_window() {
-                let _ = unsafe { SetFocus(Some(view)) };
-            }
-        }
+        WM_SETFOCUS => with_app(|app| app.view.focus()),
         WM_DPICHANGED => unsafe {
             let area = *(lparam.0 as *const RECT);
             let (width, height) = (area.right - area.left, area.bottom - area.top);
@@ -353,77 +442,130 @@ fn scroll_by_wheel(wparam: usize) -> bool {
 }
 
 /// 状態に応じたタイトルの設定
-fn set_title(hwnd: HWND, title: &str, state: usize) {
+fn set_title(hwnd: HWND, app: &mut App, state: usize) {
     let suffix = match state {
         s if s == State::Stopping as usize => "（停止中）",
         s if s == State::ShuttingDown as usize => "（シャットダウン中）",
         s if s == State::Exited as usize => "（停止）",
         _ => "",
     };
-    let _ = unsafe { SetWindowTextW(hwnd, pcwstr(&wide(&format!("{title}{suffix}")))) };
+    let title = format!("{}{suffix}", app.title);
+    let _ = unsafe { SetWindowTextW(hwnd, pcwstr(&wide(&title))) };
+    if let Some(tray) = &mut app.tray {
+        tray.set_title(&title);
+    }
 }
 
-/// 右クリックのメニュー
+/// ログの右クリックのメニュー
 fn show_menu(hwnd: HWND, lparam: LPARAM) {
     let Some(view) = view_window() else { return };
-    let mut point = POINT {
-        x: lparam.0 as i16 as i32,
-        y: (lparam.0 >> 16) as i16 as i32,
-    };
-    unsafe {
-        if lparam.0 == -1 {
-            point = POINT::default();
-            let _ = ClientToScreen(view, &mut point);
-        }
-        let Ok(menu) = CreatePopupMenu() else { return };
-        let _ = AppendMenuW(menu, MF_STRING, MENU_COPY, w!("コピー(&C)\tCtrl+C"));
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            MENU_SELECT_ALL,
-            w!("すべて選択(&A)\tCtrl+A"),
-        );
-        let _ = AppendMenuW(menu, MF_STRING, MENU_BOTTOM, w!("末尾へ移動(&E)\tCtrl+End"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            MENU_RESTART,
-            w!("サーバーを再起動(&R)\tF5"),
-        );
-        let chosen = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            None,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        match chosen.0 as usize {
-            MENU_COPY => {
-                SendMessageW(view, WM_COPY, None, None);
-            }
-            MENU_SELECT_ALL => {
-                let all = CHARRANGE {
-                    cpMin: 0,
-                    cpMax: -1,
-                };
-                SendMessageW(
-                    view,
-                    EM_EXSETSEL,
-                    None,
-                    Some(LPARAM(&raw const all as isize)),
-                );
-            }
-            MENU_BOTTOM => with_app(|app| app.view.scroll_to_bottom()),
-            MENU_RESTART => with_app(|app| {
-                let _ = app.sender.send(Event::Restart);
-            }),
-            _ => {}
-        }
+    let mut point = to_point(lparam.0);
+    if lparam.0 == -1 {
+        point = POINT::default();
+        let _ = unsafe { ClientToScreen(view, &mut point) };
     }
+    let items = [
+        (MENU_COPY, w!("コピー(&C)\tCtrl+C")),
+        (MENU_SELECT_ALL, w!("すべて選択(&A)\tCtrl+A")),
+        (MENU_BOTTOM, w!("末尾へ移動(&E)\tCtrl+End")),
+        MENU_SEPARATOR,
+        (MENU_RESTART, w!("サーバーを再起動(&R)\tF5")),
+    ];
+    match choose(hwnd, point, &items) {
+        MENU_COPY => {
+            unsafe { SendMessageW(view, WM_COPY, None, None) };
+        }
+        MENU_SELECT_ALL => {
+            let all = CHARRANGE {
+                cpMin: 0,
+                cpMax: -1,
+            };
+            let all = LPARAM(&raw const all as isize);
+            unsafe { SendMessageW(view, EM_EXSETSEL, None, Some(all)) };
+        }
+        MENU_BOTTOM => with_app(|app| app.view.scroll_to_bottom()),
+        MENU_RESTART => request(Event::Restart),
+        _ => {}
+    }
+}
+
+/// 通知領域のアイコンで受けた操作の反映
+fn on_tray(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    match lparam.0 as u32 & 0xffff {
+        NIN_SELECT | NIN_KEYSELECT => open(hwnd),
+        WM_CONTEXTMENU => {
+            let items = [
+                (MENU_OPEN, w!("開く(&O)")),
+                (MENU_RESTART, w!("サーバーを再起動(&R)")),
+                MENU_SEPARATOR,
+                (MENU_QUIT, w!("終了(&X)")),
+            ];
+            let _ = unsafe { SetForegroundWindow(hwnd) };
+            let chosen = choose(hwnd, to_point(wparam.0 as isize), &items);
+            // Windows は、これを送らないと、次に出すメニューをすぐ閉じることがある
+            let _ = unsafe { PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)) };
+            match chosen {
+                MENU_OPEN => open(hwnd),
+                MENU_RESTART => request(Event::Restart),
+                MENU_QUIT => request(Event::Quit),
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 隠したウィンドウの、前面への表示
+fn open(hwnd: HWND) {
+    unsafe {
+        let minimized = IsIconic(hwnd).as_bool();
+        let _ = ShowWindow(hwnd, if minimized { SW_RESTORE } else { SW_SHOW });
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// メニューの表示（戻り値は選んだ項目で、選ばなければ 0）
+fn choose(hwnd: HWND, point: POINT, items: &[(usize, PCWSTR)]) -> usize {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return 0;
+        };
+        for item in items {
+            let kind = if *item == MENU_SEPARATOR {
+                MF_SEPARATOR
+            } else {
+                MF_STRING
+            };
+            let _ = AppendMenuW(menu, kind, item.0, item.1);
+        }
+        let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+        let chosen = TrackPopupMenu(menu, flags, point.x, point.y, None, hwnd, None);
+        let _ = DestroyMenu(menu);
+        chosen.0 as usize
+    }
+}
+
+/// 2 つの 16 ビットに詰めた座標の読み取り
+fn to_point(packed: isize) -> POINT {
+    POINT {
+        x: packed as i16 as i32,
+        y: (packed >> 16) as i16 as i32,
+    }
+}
+
+/// サーバーへの指示
+fn request(event: Event) {
+    with_app(|app| {
+        let _ = app.sender.send(event);
+    });
+}
+
+/// 通知領域に常駐しているかの判定
+fn is_resident() -> bool {
+    APP.with(|app| {
+        app.try_borrow()
+            .is_ok_and(|app| app.as_ref().is_some_and(|app| app.tray.is_some()))
+    })
 }
 
 /// 表示部品のウィンドウ

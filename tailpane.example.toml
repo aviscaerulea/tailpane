@@ -40,7 +40,7 @@ stop = "wslc stop sample"
 stop_timeout_sec = 30
 
 # ウィンドウ
-# [window] と [log] の変更は、tailpane を閉じて開き直したときに反映する。
+# [window] と [log] の変更は、tailpane を終了して起動し直したときに反映する。
 [window]
 # タイトル（既定は "tailpane"）
 # DisplayFusion などでウィンドウを見分ける名前にもなる。
@@ -49,8 +49,13 @@ title = "サンプル"
 # 開くときの状態（既定は "inactive"）
 # inactive：入力中のアプリからフォーカスを奪わずに表示する
 # normal：前面に表示する
-# minimized：最小化して始める
+# minimized：最小化して始める（tray が true のときは、トレイのアイコンだけを出す）
 show = "inactive"
+
+# システムトレイへの常駐（既定は true）
+# true：トレイにアイコンを出し、タスクバーには出さない。閉じるか最小化すると、サーバーを動かしたまま隠れる。
+# false：タスクバーに出す。閉じるとサーバーを止めて終了する。
+tray = true
 
 # ログの表示
 [log]

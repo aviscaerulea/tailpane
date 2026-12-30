@@ -7,50 +7,96 @@ mod latest;
 mod log;
 mod placement;
 mod server;
+mod tray;
 mod view;
 mod window;
 
+use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use view::{pcwstr, wide};
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
-use windows::Win32::System::Threading::{CreateEventW, SetEvent};
+use window::Signals;
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE,
+};
+use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+use windows::Win32::System::Threading::{CreateEventW, EVENT_MODIFY_STATE, OpenEventW, SetEvent};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 use windows::core::w;
 
-/// 起動と、誤りのダイアログの表示
+/// 引数に応じた起動か終了の指示と、誤りの表示
 fn main() {
-    if let Err(reason) = start() {
-        unsafe {
-            MessageBoxW(
-                None,
-                pcwstr(&wide(&reason)),
-                w!("tailpane"),
-                MB_OK | MB_ICONERROR,
-            )
-        };
+    let mut args = std::env::args_os().skip(1).peekable();
+    let quitting = args.next_if(|arg| arg == "--quit").is_some();
+    let path = config_path(args.next());
+    let (result, report): (_, fn(&str)) = if quitting {
+        (path.and_then(|path| quit(&path)), print_error)
+    } else {
+        (path.and_then(start), show_error)
+    };
+    if let Err(reason) = result {
+        report(&reason);
         std::process::exit(1);
     }
 }
 
-/// 設定の読み込みから、ウィンドウを閉じるまで
-fn start() -> Result<(), String> {
-    let path = config_path()?;
+/// 誤りのダイアログの表示
+fn show_error(reason: &str) {
+    unsafe {
+        MessageBoxW(
+            None,
+            pcwstr(&wide(reason)),
+            w!("tailpane"),
+            MB_OK | MB_ICONERROR,
+        )
+    };
+}
+
+/// 呼び出し元のコンソールに出す誤りの表示
+fn print_error(reason: &str) {
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    let _ = writeln!(std::io::stderr(), "{reason}");
+}
+
+/// 設定の読み込みから、終了まで
+fn start(path: PathBuf) -> Result<(), String> {
     let config = config::load(&path)?;
     let id = identity(&path);
-    let Some(signal) = claim(&id)? else {
+    let Some(signals) = claim(&id)? else {
         return Ok(());
     };
     let dir = path.parent().unwrap_or(&path).to_owned();
     let reload = move || config::load(&path).map(|config| config.command);
-    window::run(config, dir, reload, signal, placement::path(&id))
+    window::run(config, dir, reload, signals, placement::path(&id))
         .map_err(|error| error.to_string())
 }
 
-/// 設定ファイルの絶対パス（引数がなければ exe と同じ場所の同じ名前の `.toml`）
-fn config_path() -> Result<PathBuf, String> {
-    let given = std::env::args_os().nth(1).map(PathBuf::from);
+/// 同じ設定ファイルで動いている tailpane の終了の指示と、終わるまでの待機
+fn quit(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("設定ファイルがない：{}", path.display()));
+    }
+    let name = wide(&quit_signal_name(&identity(path)));
+    let open = || match unsafe { OpenEventW(EVENT_MODIFY_STATE, false, pcwstr(&name)) } {
+        Ok(signal) => Ok(Some(signal)),
+        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(None),
+        Err(error) => Err(error.to_string()),
+    };
+    if let Some(signal) = open()? {
+        unsafe { SetEvent(signal).and(CloseHandle(signal)) }.map_err(|error| error.to_string())?;
+    }
+    while let Some(signal) = open()? {
+        let _ = unsafe { CloseHandle(signal) };
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// 設定ファイルの絶対パス（指定がなければ exe と同じ場所の同じ名前の `.toml`）
+fn config_path(given: Option<OsString>) -> Result<PathBuf, String> {
     let path = match given {
-        Some(path) => path,
+        Some(path) => path.into(),
         None => std::env::current_exe()
             .map_err(|error| error.to_string())?
             .with_extension("toml"),
@@ -68,18 +114,26 @@ fn identity(path: &Path) -> String {
     format!("{stem}-{hash:016x}")
 }
 
+/// 終了の合図の名前
+fn quit_signal_name(id: &str) -> String {
+    format!("Local\\tailpane-{id}-quit")
+}
+
 /// 多重起動の判定（動いているものがあれば、再起動の合図を送って `None` を返す）
-fn claim(id: &str) -> Result<Option<HANDLE>, String> {
-    unsafe {
-        let name = wide(&format!("Local\\tailpane-{id}"));
-        let signal =
-            CreateEventW(None, false, false, pcwstr(&name)).map_err(|error| error.to_string())?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            SetEvent(signal).map_err(|error| error.to_string())?;
-            return Ok(None);
-        }
-        Ok(Some(signal))
+fn claim(id: &str) -> Result<Option<Signals>, String> {
+    let restart = create_signal(&format!("Local\\tailpane-{id}"))?;
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe { SetEvent(restart) }.map_err(|error| error.to_string())?;
+        return Ok(None);
     }
+    let quit = create_signal(&quit_signal_name(id))?;
+    Ok(Some(Signals { restart, quit }))
+}
+
+/// 名前の付いた合図の作成
+fn create_signal(name: &str) -> Result<HANDLE, String> {
+    unsafe { CreateEventW(None, false, false, pcwstr(&wide(name))) }
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

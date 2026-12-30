@@ -12,6 +12,7 @@ use windows::Win32::UI::Controls::{
     EM_SETMARGINS, EM_SETREADONLY, SetWindowTheme,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BSTR, Interface, PCWSTR, Result, w};
 
@@ -149,6 +150,15 @@ impl View {
         self.wheel %= WHEEL_DELTA as i32;
         send(self.hwnd, EM_LINESCROLL, 0, -moved as isize);
         true
+    }
+
+    /// 表示位置を保った、キー入力の受け取りの開始
+    /// 標準の動きは、カーソルのある行（操作するまでは先頭）まで表示を戻す。
+    pub fn focus(&self) {
+        let first = send(self.hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+        let _ = unsafe { SetFocus(Some(self.hwnd)) };
+        let moved = send(self.hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+        send(self.hwnd, EM_LINESCROLL, 0, first - moved);
     }
 
     /// 末尾への移動

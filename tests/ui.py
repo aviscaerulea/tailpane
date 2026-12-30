@@ -26,6 +26,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -42,6 +43,8 @@ EM_GETSEL, EM_SETSEL, EM_LINESCROLL = 0xB0, 0xB1, 0xB6
 EM_GETLINECOUNT, EM_LINEINDEX, EM_GETFIRSTVISIBLELINE = 0xBA, 0xBB, 0xCE
 SB_TOP, SB_BOTTOM, VK_F5 = 6, 7, 0x74
 SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
+WM_COPYDATA, WM_CONTEXTMENU, WM_SYSCOMMAND, SC_MINIMIZE = 0x4A, 0x7B, 0x112, 0xF020
+NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION, NIN_SELECT, GW_OWNER = 0, 1, 2, 4, 0x400, 4
 GWL_STYLE, WS_MINIMIZEBOX, WS_MAXIMIZEBOX = -16, 0x20000, 0x10000
 LOGOFF = -0x80000000
 
@@ -57,6 +60,11 @@ for name in ("SendMessageW", "PostMessageW"):
 user.SendMessageW.restype = C.c_ssize_t
 user.FindWindowExW.argtypes = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]
 user.FindWindowExW.restype = W.HWND
+user.GetWindow.restype = W.HWND
+user.CreateWindowExW.argtypes = [W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, *[C.c_int] * 4, W.HWND, W.HMENU, W.HINSTANCE, C.c_void_p]
+user.CreateWindowExW.restype = W.HWND
+user.DefWindowProcW.argtypes = [W.HWND, W.UINT, C.c_size_t, C.c_ssize_t]
+user.DefWindowProcW.restype = C.c_ssize_t
 user.GetWindowDC.argtypes = [W.HWND]
 user.GetWindowDC.restype = W.HDC
 user.ReleaseDC.argtypes = [W.HWND, W.HDC]
@@ -100,13 +108,74 @@ class GuiThreadInfo(C.Structure):
     ]
 
 
+WindowProc = C.WINFUNCTYPE(C.c_ssize_t, W.HWND, W.UINT, C.c_size_t, C.c_ssize_t)
+
+
+class WindowClass(C.Structure):
+    """WNDCLASSW"""
+
+    _fields_ = [
+        ("style", W.UINT), ("proc", WindowProc), ("extra", C.c_int * 2), ("instance", W.HINSTANCE),
+        ("icon", W.HANDLE), ("cursor", W.HANDLE), ("brush", W.HANDLE), ("menu", W.LPCWSTR), ("name", W.LPCWSTR),
+    ]
+
+
+class CopyData(C.Structure):
+    """COPYDATASTRUCT"""
+
+    _fields_ = [("kind", C.c_size_t), ("size", W.DWORD), ("data", C.c_void_p)]
+
+
+class FakeTray:
+    """見えないデスクトップに置く、偽の通知領域
+
+    Windows はアイコンの指示を、同じデスクトップの Shell_TrayWnd へ WM_COPYDATA で送る。
+    """
+
+    def __init__(self):
+        self.calls, self.title, self.window, self.message, self.version = [], "", None, 0, 0
+        ready = threading.Event()
+        threading.Thread(target=self._run, args=(ready,), daemon=True).start()
+        assert ready.wait(5)
+
+    def _run(self, ready):
+        """通知領域のウィンドウに届くメッセージの処理"""
+        assert user.SetThreadDesktop(DESKTOP_HANDLE), C.get_last_error()
+        self.proc = WindowProc(self._receive)
+        user.RegisterClassW(C.byref(WindowClass(proc=self.proc, name="Shell_TrayWnd")))
+        assert user.CreateWindowExW(0, "Shell_TrayWnd", None, 0x80000000, 0, 0, 1, 1, None, None, None, None)
+        ready.set()
+        message = W.MSG()
+        while user.GetMessageW(C.byref(message), None, 0, 0) > 0:
+            user.DispatchMessageW(C.byref(message))
+
+    def _receive(self, window, message, wparam, lparam):
+        """指示の記録"""
+        if message != WM_COPYDATA:
+            return user.DefWindowProcW(window, message, wparam, lparam)
+        copy = C.cast(lparam, C.POINTER(CopyData))[0]
+        raw = C.string_at(copy.data, copy.size)
+        call, _, self.window, _, flags, notify = struct.unpack_from("<6I", raw, 4)
+        if call in (NIM_ADD, NIM_MODIFY) and flags & 4:
+            self.title = raw[32:288].decode("utf-16-le").split("\0")[0]
+            self.message = notify
+        if call == NIM_SETVERSION:
+            self.version = struct.unpack_from("<I", raw, 808)[0]
+        self.calls.append(call)
+        return 1
+
+    def act(self, event):
+        """アイコンの操作の通知"""
+        user.PostMessageW(self.window, self.message, 60 << 16 | 60, 1 << 16 | event)
+
+
 class App:
     """見えないデスクトップで動かす tailpane"""
 
-    def __init__(self, config=None, exe=EXE):
+    def __init__(self, config=None, exe=EXE, option=""):
         startup = StartupInfo(cb=C.sizeof(StartupInfo), desktop=DESKTOP)
         info = ProcessInfo()
-        line = C.create_unicode_buffer(f'"{exe}" "{config}"' if config else f'"{exe}"')
+        line = C.create_unicode_buffer(f'"{exe}" {option} "{config}"' if config else f'"{exe}"')
         made = kernel.CreateProcessW(None, line, None, None, False, 0, None, None, C.byref(startup), C.byref(info))
         assert made, C.get_last_error()
         self.process, self.pid = W.HANDLE(info.process), info.pid
@@ -197,6 +266,16 @@ class App:
     def exited(self, limit=5):
         """プロセスの終了の待機"""
         return kernel.WaitForSingleObject(self.process, int(limit * 1000)) == 0
+
+    def exit_code(self, limit=5):
+        """プロセスの終了コード（終わらなければ None）"""
+        code = W.DWORD()
+        kernel.GetExitCodeProcess(self.process, C.byref(code))
+        return code.value if self.exited(limit) and kernel.GetExitCodeProcess(self.process, C.byref(code)) else None
+
+    def visible(self):
+        """ウィンドウを表示しているか"""
+        return bool(user.IsWindowVisible(W.HWND(self.window)))
 
     def cpu_seconds(self):
         """使った CPU 時間"""
@@ -318,10 +397,10 @@ def measure(name, value, limit, unit):
     check(f"{name}：{value:.2f}{unit}（上限 {limit}{unit}）", value <= limit)
 
 
-def config(name, command, log="", window=""):
+def config(name, command, log="", window="", tray="tray = false"):
     """設定ファイルの作成"""
     path = HERE / f"{name}.toml"
-    path.write_text(f"[window]\n{window}\n[log]\n{log}\n[command]\n{command}\n", encoding="utf-8")
+    path.write_text(f"[window]\n{window}\n{tray}\n[log]\n{log}\n[command]\n{command}\n", encoding="utf-8")
     return path
 
 
@@ -549,7 +628,7 @@ def scene_lifecycle():
     check("WIN-4 最大化ボタンを使えなくする", boxes == WS_MINIMIZEBOX, hex(boxes))
     user.MoveWindow(W.HWND(app.window), 140, 90, 700, 420, True)
     normal = app.rect()
-    check("END-1 END-2 停止コマンドの後に閉じる", app.close() and stops() == 2, stops())
+    check("END-1 END-2 END-9 停止コマンドの後に閉じる", app.close() and stops() == 2, stops())
     app = App(path).find()
     check("WIN-2 位置と大きさを戻す", app.rect() == normal, f"{normal} {app.rect()}")
     app.show(SW_MAXIMIZE)
@@ -620,6 +699,82 @@ def scene_menu():
     user.PostMessageW(app.window, WM_KEYDOWN, ord("R"), 0)
     check("RUN-7 メニューから再起動する", app.shows("> echo up", count=2, limit=4))
     app.close()
+
+
+def scene_tray():
+    """通知領域への常駐（tray は既定のまま）"""
+    tray, mark, go = FakeTray(), HERE / "stopped.txt", HERE / "go"
+    code = ROWS + f"rows(0, 100)\nwhile not pathlib.Path(r'{go}').exists(): time.sleep(.02)\nrows(100, 200)\ntime.sleep(1000)\n"
+    command = f"{script('tray', code)}\nstop = 'echo x>>\"{mark}\"'\nstop_timeout_sec = 1"
+    path = config("tray", command, window='title = "常駐"', tray="")
+    app = App(path).find()
+    app.shows("row 0000099")
+    check("WIN-5 通知領域にアイコンを出す", tray.calls[:2] == [NIM_ADD, NIM_SETVERSION] and tray.version == 4, tray.calls)
+    owner = user.GetWindow(W.HWND(app.window), GW_OWNER)
+    check("WIN-5 タスクバーに出さない", owner and not user.IsWindowVisible(W.HWND(owner)), owner)
+    check("WIN-9 アイコンにタイトルを付ける", tray.title == "常駐", tray.title)
+
+    user.PostMessageW(app.window, WM_CLOSE, 0, 0)
+    hidden = until(lambda: not app.visible(), 2)
+    go.touch()
+    check("WIN-6 閉じると隠れて動き続ける", hidden and not app.exited(0.5) and not mark.exists())
+    tray.act(NIN_SELECT)
+    check("WIN-7 アイコンのクリックで開く", until(app.visible, 2) and app.input_state().active == app.window)
+    check("OUT-8 WIN-11 隠れている間の行も表示して末尾にいる", app.shows("row 0000199") and app.lines_below() <= 1, app.lines_below())
+    user.PostMessageW(app.window, WM_SYSCOMMAND, SC_MINIMIZE, 0)
+    check("WIN-6 最小化でも隠れる", until(lambda: not app.visible(), 2))
+    tray.act(NIN_SELECT)
+    check("WIN-7 最小化で隠れた後も元の大きさで開く", until(app.visible, 2) and not user.IsIconic(W.HWND(app.window)))
+    app.show(SW_MINIMIZE)
+    check("WIN-6 ほかのアプリが最小化しても隠れる", until(lambda: not app.visible(), 2))
+
+    calls = len(tray.calls)
+    user.PostMessageW(owner, user.RegisterWindowMessageW("TaskbarCreated"), 0, 0)
+    check("WIN-10 通知領域が作り直されたら出し直す", until(lambda: NIM_ADD in tray.calls[calls:], 2), tray.calls[calls:])
+
+    def choose(key):
+        """アイコンのメニューから項目を選ぶ操作"""
+        tray.act(WM_CONTEXTMENU)
+        shown = until(lambda: user.FindWindowExW(None, None, "#32768", None), 2)
+        user.PostMessageW(app.window, WM_KEYDOWN, ord(key), 0)
+        return shown
+
+    check("WIN-8 アイコンの右クリックでメニューを出して開く", choose("O") and until(app.visible, 2))
+    choose("R")
+    check("WIN-9 状態をアイコンにも出す", until(lambda: tray.title == "常駐（停止中）", 2), tray.title)
+    check("WIN-8 メニューから再起動する", until(lambda: tray.title == "常駐", 5) and mark.read_text().count("x") == 1, tray.title)
+    choose("X")
+    check("WIN-8 END-1 メニューから終了する", app.exited() and mark.read_text().count("x") == 2)
+    check("WIN-5 終了するとアイコンを消す", tray.calls[-1] == NIM_DELETE, tray.calls)
+
+    app = App(path).find()
+    app.shows("row 0000199")
+    user.PostMessageW(app.window, WM_CLOSE, 0, 0)
+    until(lambda: not app.visible(), 2)
+    user.SendMessageW(app.window, WM_QUERYENDSESSION, 0, LOGOFF)
+    user.SendMessageW(app.window, WM_ENDSESSION, 0, LOGOFF)
+    check("END-5 サインアウトが取り消されたら隠れたまま", not app.visible())
+    user.PostMessageW(app.window, WM_ENDSESSION, 1, LOGOFF)
+    check("END-5 隠れていても、サインアウトの間はウィンドウを出す", until(app.visible, 0.8) and not app.exited(0))
+    check("END-5 隠れていても、サインアウトで停止コマンドを実行する", app.exited() and mark.read_text().count("x") == 3)
+
+
+def scene_quit():
+    """コマンドラインからの終了"""
+    FakeTray()
+    mark = HERE / "stopped.txt"
+    path = config("quit", f"{SERVER}\nstop = 'echo x>>\"{mark}\"'\nstop_timeout_sec = 1", window='show = "minimized"', tray="")
+    app = App(path)
+    check("WIN-3 常駐して minimized で始めるとウィンドウを出さない", not until(app._found, 1.5) and not app.exited(0))
+    order = App(path, option="--quit")
+    check("END-7 --quit で終了させる", order.exit_code() == 0 and app.exited(0) and mark.exists(), mark.exists())
+    check("END-7 動いていなければ何もしない", App(path, option="--quit").exit_code() == 0)
+    app = App(config("other", SERVER)).find()
+    App(path, option="--quit").exited()
+    check("END-7 別の設定ファイルの tailpane は終わらせない", not app.exited(0.3))
+    app.close()
+    wrong = subprocess.run([EXE, "--quit", HERE / "none.toml"], capture_output=True, timeout=10)
+    check("END-8 設定ファイルがなければ標準エラーに示す", wrong.returncode == 1 and "none.toml" in wrong.stderr.decode(), wrong)
 
 
 def scene_monitors():
@@ -709,9 +864,11 @@ def tie_children():
 
 def run_scene(name):
     """見えないデスクトップでの 1 場面の実行"""
+    global DESKTOP_HANDLE
     tie_children()
     desktop = user.CreateDesktopW(DESKTOP, None, None, 0, 0x10000000, None)
     assert desktop and user.SetThreadDesktop(desktop), C.get_last_error()
+    DESKTOP_HANDLE = desktop
     SCENES[name]()
     return failed
 
