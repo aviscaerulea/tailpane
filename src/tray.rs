@@ -34,7 +34,7 @@ impl Tray {
     }
 
     /// 通知領域への登録（戻り値は成功したか）
-    /// 通知領域が作り直されたとき（`is_recreated`）にも呼ぶ。登録済みなら内容を更新する。
+    /// 通知領域が作り直されたとき（`recreated_message`）にも呼ぶ。登録済みなら内容を更新する。
     pub fn add(&self) -> bool {
         (self.notify(NIM_ADD) || self.notify(NIM_MODIFY)) && self.notify(NIM_SETVERSION)
     }
@@ -66,8 +66,8 @@ impl Drop for Tray {
     }
 }
 
-/// 通知領域が作り直されたことを知らせるメッセージかの判定
-pub fn is_recreated(message: u32) -> bool {
+/// 通知領域が作り直されたことを知らせるメッセージの番号
+pub fn recreated_message() -> u32 {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
-    message == *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
 }

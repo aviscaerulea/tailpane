@@ -274,7 +274,7 @@ fn create_owner() -> Result<HWND> {
             ..Default::default()
         };
         RegisterClassW(&class);
-        CreateWindowExW(
+        let owner = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             class.lpszClassName,
             None,
@@ -287,7 +287,10 @@ fn create_owner() -> Result<HWND> {
             None,
             Some(class.hInstance),
             None,
-        )
+        )?;
+        // Windows は、許可がないと、権限の低いプロセスからのメッセージを権限の高いウィンドウに届けない
+        let _ = ChangeWindowMessageFilterEx(owner, tray::recreated_message(), MSGFLT_ALLOW, None);
+        Ok(owner)
     }
 }
 
@@ -299,7 +302,7 @@ extern "system" fn on_owner_message(
     lparam: LPARAM,
 ) -> LRESULT {
     // Windows は、全ウィンドウ宛てのメッセージを、親を持つウィンドウには届けない
-    if tray::is_recreated(message) {
+    if message == tray::recreated_message() {
         with_app(|app| {
             app.tray_retries = TRAY_RETRY_LIMIT;
             add_tray(app);
