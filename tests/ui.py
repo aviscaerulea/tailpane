@@ -911,6 +911,24 @@ def scene_memory():
     app.close()
 
 
+def scene_backlog():
+    """最小化している間にたまった、色の多い行の表示"""
+    ready = HERE / "ready"
+    code = (
+        "import pathlib, sys, time\nline = ''.join(f'\\x1b[3{1 + i % 6}mcolor\\x1b[0m ' for i in range(20)) + '\\n'\n"
+        "sys.stdout.write(line * 10000 + 'backlog-end\\n')\nsys.stdout.flush()\n"
+        f"pathlib.Path(r'{ready}').touch()\ntime.sleep(1000)\n"
+    )
+    app = App(config("backlog", script("backlog", code), log="max_lines = 10000", window='show = "minimized"')).find()
+    filled = until(ready.exists, 20)
+    time.sleep(1)
+    before = app.cpu_seconds()
+    app.show(SW_RESTORE)
+    check("たまった行を表示する", filled and app.shows("backlog-end", limit=20))
+    measure("たまった 1 万行を表示するのに使った CPU 時間", app.cpu_seconds() - before, 2, " 秒")
+    app.close()
+
+
 SCENES = {name.removeprefix("scene_"): scene for name, scene in globals().copy().items() if name.startswith("scene_")}
 
 

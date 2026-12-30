@@ -196,7 +196,8 @@ impl View {
             for span in spans {
                 let end = position + span.len as i32;
                 if span.style != Style::default() {
-                    let font = self.document.Range(position, end)?.GetFont()?;
+                    range.SetRange(position, end)?;
+                    let font = range.GetFont()?;
                     if let Some(color) = span.style.color {
                         font.SetForeColor(rgb(color).0 as i32)?;
                     }
