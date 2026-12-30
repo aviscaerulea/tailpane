@@ -50,6 +50,7 @@ NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION, NIN_SELECT, GW_OWNER = 0, 1, 2,
 GWL_STYLE, WS_MINIMIZEBOX, WS_MAXIMIZEBOX = -16, 0x20000, 0x10000
 WM_NCHITTEST, HTCAPTION, MN_GETHMENU, SC_RESTORE, VK_ESCAPE = 0x84, 2, 0x1E1, 0xF120, 0x1B
 LOGOFF = -0x80000000
+WHEEL_PAGESCROLL = 0xFFFFFFFF
 
 user = C.WinDLL("user32", use_last_error=True)
 gdi = C.WinDLL("gdi32")
@@ -135,8 +136,8 @@ class FakeTray:
     Windows はアイコンの指示を、同じデスクトップの Shell_TrayWnd へ WM_COPYDATA で送る。
     """
 
-    def __init__(self, refusals=0):
-        self.refusals, self.registered = refusals, False
+    def __init__(self, refusals=0, delete_delay=0):
+        self.refusals, self.delete_delay, self.registered = refusals, delete_delay, False
         self.calls, self.title, self.window, self.message, self.version = [], "", None, 0, 0
         ready = threading.Event()
         threading.Thread(target=self._run, args=(ready,), daemon=True).start()
@@ -169,6 +170,8 @@ class FakeTray:
         if call == NIM_SETVERSION and self.registered:
             self.version = struct.unpack_from("<I", raw, 808)[0]
         self.calls.append(call)
+        if call == NIM_DELETE:
+            time.sleep(self.delete_delay)
         return int(self.registered)
 
     def act(self, event):
@@ -458,6 +461,8 @@ def scene_output():
 
 def scene_scroll():
     """行数の上限とスクロール"""
+    if not 2 <= wheel_lines() < WHEEL_PAGESCROLL:
+        sys.exit("FAIL この場面は、Windows のホイールの設定が 2 行以上のときだけ確かめられる（「1 画面ずつ」は不可）")
     go = HERE / "go"
     code = ROWS + f"rows(0, 700)\nwhile not pathlib.Path(r'{go}').exists(): time.sleep(.02)\nrows(700, 800, .005)\nprint('last')\ntime.sleep(1000)\n"
     app = App(config("scroll", script("scroll", code), log="max_lines = 500")).find()
@@ -815,9 +820,9 @@ def scene_tray_retry():
     tray = FakeTray(refusals=1)
     path = config("retry", SERVER, tray="")
     app = App(path).find()
-    check("WIN-5 アイコンの登録に失敗したらやり直す", until(lambda: tray.version == 4, 5), tray.calls)
+    check("WIN-12 アイコンの登録に失敗したらやり直す", until(lambda: tray.version == 4, 5), tray.calls)
     time.sleep(1.5)
-    check("WIN-5 登録できたらやり直しを止める", tray.calls.count(NIM_ADD) == 2, tray.calls)
+    check("WIN-12 登録できたらやり直しを止める", tray.calls.count(NIM_ADD) == 2, tray.calls)
     App(path, option="--quit").exited()
     app.exited()
 
@@ -838,6 +843,33 @@ def scene_quit():
     app.close()
     wrong = subprocess.run([EXE, "--quit", HERE / "none.toml"], capture_output=True, timeout=10)
     check("END-8 設定ファイルがなければ標準エラーに示す", wrong.returncode == 1 and "none.toml" in wrong.stderr.decode(), wrong)
+    path = config("cancel", f"{SERVER}\nstop = 'ping -n 3 127.0.0.1 >nul'\nstop_timeout_sec = 3")
+    app = App(path).find()
+    app.shows("\nup")
+    order = subprocess.Popen([EXE, "--quit", path], stderr=subprocess.PIPE)
+    until(lambda: app.title().endswith("（シャットダウン中）"), 2)
+    again = App(path)
+    ended = until(lambda: order.poll() is not None, 5)
+    reason = order.stderr.read().decode() if ended else ""
+    check("END-10 終了を待つ間に再起動を求められたら標準エラーに示して終わる", order.poll() == 1 and "再起動" in reason, (order.poll(), reason))
+    check("END-4 RUN-6 --quit の後の起動に従って再起動する", again.exit_code() == 0 and app.shows("> echo up", count=2) and not app.exited(0))
+    app.close()
+
+
+def scene_overlap():
+    """終わりかけの tailpane に重なった起動"""
+    tray = FakeTray(delete_delay=1.5)
+    path = config("overlap", SERVER, tray="")
+    app = App(path).find()
+    app.shows("\nup")
+    App(path, option="--quit")
+    until(lambda: NIM_DELETE in tray.calls, 5)
+    late = App(path)
+    waited = not late.exited(0.5) and not app.exited(0)
+    check("RUN-10 先の tailpane が終わるのを待って起動する", waited and app.exited() and until(late._found, 5), waited)
+    check("RUN-10 待った後に起動したサーバーを動かし続ける", not late.exited(0.5))
+    App(path, option="--quit").exited()
+    late.exited()
 
 
 def scene_monitors():

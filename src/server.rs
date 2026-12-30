@@ -39,7 +39,7 @@ pub enum State {
 /// `Event::Quit` を受けて停止し終えるまで戻らない。
 /// 停止の間に届いた指示は、最後の 1 つに従う。
 /// 再起動の前に `reload` でコマンドを読み直し、読めなければ理由をログに示して前のコマンドを使う。
-/// 状態が変わるたびに `on_state` を呼ぶ。
+/// 状態が変わるたびに `on_state` を呼ぶ。再起動の指示を受け付けると、必ず `State::Stopping` で呼ぶ。
 pub fn run(
     commands: Commands,
     dir: PathBuf,
@@ -162,14 +162,16 @@ impl<F: Fn(State)> Supervisor<F> {
     }
 
     /// 停止の間に届いて、まだ読んでいない指示の反映
-    fn last_request(&self, next: Next) -> Next {
-        self.receiver
-            .try_iter()
-            .fold(next, |next, event| match event {
+    fn last_request(&self, mut next: Next) -> Next {
+        for event in self.receiver.try_iter() {
+            next = match event {
                 Event::Restart => Next::Restart,
                 Event::Quit => Next::Quit,
-                Event::Exited => next,
-            })
+                Event::Exited => continue,
+            };
+            self.show_stopping(next);
+        }
+        next
     }
 
     /// コマンドの終了か、画面からの指示の待機

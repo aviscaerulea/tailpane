@@ -69,6 +69,7 @@ tailpane.exe --quit D:\servers\sample.toml
 ```
 
 To wait until the server has stopped before going on, put `start /wait` in front of the command in Command Prompt, or run it with `Start-Process -Wait` in PowerShell.
+If tailpane is launched or restarted while you wait, it keeps running and `--quit` exits with code 1.
 
 ## Configuration
 

@@ -14,14 +14,16 @@ mod window;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use view::{pcwstr, wide};
 use window::Signals;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE, WAIT_OBJECT_0,
 };
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
-use windows::Win32::System::Threading::{CreateEventW, EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+use windows::Win32::System::Threading::{
+    CreateEventW, EVENT_MODIFY_STATE, OpenEventW, ResetEvent, SYNCHRONIZATION_SYNCHRONIZE,
+    SetEvent, WaitForSingleObject,
+};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 use windows::core::w;
 
@@ -77,20 +79,33 @@ fn quit(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("設定ファイルがない：{}", path.display()));
     }
-    let name = wide(&quit_signal_name(&identity(path)));
-    let open = || match unsafe { OpenEventW(EVENT_MODIFY_STATE, false, pcwstr(&name)) } {
-        Ok(signal) => Ok(Some(signal)),
-        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(None),
-        Err(error) => Err(error.to_string()),
+    let id = identity(path);
+    let Some(quit) = open_signal(&quit_signal_name(&id))? else {
+        return Ok(());
     };
-    if let Some(signal) = open()? {
-        unsafe { SetEvent(signal).and(CloseHandle(signal)) }.map_err(|error| error.to_string())?;
+    let (accepted, _) = create_signal(&accepted_signal_name(&id), true)?;
+    if ask(&id, quit, accepted)? {
+        Ok(())
+    } else {
+        Err("停止の間に起動か再起動を求められたため、tailpane は動き続けている".into())
     }
-    while let Some(signal) = open()? {
-        let _ = unsafe { CloseHandle(signal) };
-        std::thread::sleep(Duration::from_millis(100));
+}
+
+/// 動いている tailpane への合図と、その終了か再起動の受け付けの待機（終了したら `true`）
+fn ask(id: &str, signal: HANDLE, accepted: HANDLE) -> Result<bool, String> {
+    unsafe {
+        ResetEvent(accepted)
+            .and(SetEvent(signal))
+            .and(CloseHandle(signal))
     }
-    Ok(())
+    .map_err(|error| error.to_string())?;
+    while let Some(quit) = open_signal(&quit_signal_name(id))? {
+        let _ = unsafe { CloseHandle(quit) };
+        if unsafe { WaitForSingleObject(accepted, 100) } == WAIT_OBJECT_0 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// 設定ファイルの絶対パス（指定がなければ exe と同じ場所の同じ名前の `.toml`）
@@ -119,21 +134,55 @@ fn quit_signal_name(id: &str) -> String {
     format!("Local\\tailpane-{id}-quit")
 }
 
-/// 多重起動の判定（動いているものがあれば、再起動の合図を送って `None` を返す）
-fn claim(id: &str) -> Result<Option<Signals>, String> {
-    let restart = create_signal(&format!("Local\\tailpane-{id}"))?;
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        unsafe { SetEvent(restart) }.map_err(|error| error.to_string())?;
-        return Ok(None);
-    }
-    let quit = create_signal(&quit_signal_name(id))?;
-    Ok(Some(Signals { restart, quit }))
+/// 再起動を受け付けたことを示す合図の名前
+fn accepted_signal_name(id: &str) -> String {
+    format!("Local\\tailpane-{id}-accepted")
 }
 
-/// 名前の付いた合図の作成
-fn create_signal(name: &str) -> Result<HANDLE, String> {
-    unsafe { CreateEventW(None, false, false, pcwstr(&wide(name))) }
+/// 多重起動の判定（動いているものが再起動を受け付ければ `None`、受け付けずに終われば引き継ぐ）
+fn claim(id: &str) -> Result<Option<Signals>, String> {
+    loop {
+        let accepted = open_signal(&accepted_signal_name(id))?;
+        let (restart, running) = create_signal(&format!("Local\\tailpane-{id}"), false)?;
+        if !running {
+            let (accepted, _) = create_signal(&accepted_signal_name(id), true)?;
+            unsafe { SetEvent(accepted) }.map_err(|error| error.to_string())?;
+            let (quit, _) = create_signal(&quit_signal_name(id), false)?;
+            return Ok(Some(Signals {
+                restart,
+                accepted,
+                quit,
+            }));
+        }
+        let Some(accepted) = accepted else {
+            unsafe { SetEvent(restart) }.map_err(|error| error.to_string())?;
+            return Ok(None);
+        };
+        if !ask(id, restart, accepted)? {
+            return Ok(None);
+        }
+        let _ = unsafe { CloseHandle(accepted) };
+    }
+}
+
+/// 名前の付いた合図の作成（既にあれば、それを開いて `true` を添える）
+fn create_signal(name: &str, manual_reset: bool) -> Result<(HANDLE, bool), String> {
+    let name = wide(name);
+    let signal = unsafe { CreateEventW(None, manual_reset, false, pcwstr(&name)) };
+    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    signal
+        .map(|signal| (signal, existed))
         .map_err(|error| error.to_string())
+}
+
+/// 名前の付いた合図の検索
+fn open_signal(name: &str) -> Result<Option<HANDLE>, String> {
+    let access = EVENT_MODIFY_STATE | SYNCHRONIZATION_SYNCHRONIZE;
+    match unsafe { OpenEventW(access, false, pcwstr(&wide(name))) } {
+        Ok(signal) => Ok(Some(signal)),
+        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 #[cfg(test)]

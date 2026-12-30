@@ -21,7 +21,7 @@ use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowA
 use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemServices::MK_CONTROL;
-use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+use windows::Win32::System::Threading::{INFINITE, SetEvent, WaitForSingleObject};
 use windows::Win32::UI::Controls::RichEdit::CHARRANGE;
 use windows::Win32::UI::Controls::RichEdit::EM_EXSETSEL;
 use windows::Win32::UI::Controls::{LIM_SMALL, LoadIconMetric};
@@ -92,14 +92,16 @@ impl Target {
     }
 }
 
-/// 別のプロセスから届く合図
+/// 別のプロセスとの間の合図
 pub struct Signals {
     pub restart: HANDLE,
+    pub accepted: HANDLE,
     pub quit: HANDLE,
 }
 
 /// ウィンドウを開き、終了を求められるまでサーバーを動かす処理
 /// `signals.restart` が立つたびにサーバーを再起動し、`signals.quit` が立つと終了する。
+/// 再起動の指示を受け付けるたびに `signals.accepted` を立てる。
 pub fn run(
     config: Config,
     dir: PathBuf,
@@ -134,8 +136,14 @@ pub fn run(
     let (sender, receiver) = channel();
     let events = (sender.clone(), receiver);
     let shared_log = log.clone();
+    let accepted = signals.accepted.0 as isize;
     let supervisor = std::thread::spawn(move || {
-        let on_state = move |state| target.post(WM_STATE, state as usize);
+        let on_state = move |state| {
+            if state == State::Stopping {
+                let _ = unsafe { SetEvent(HANDLE(accepted as _)) };
+            }
+            target.post(WM_STATE, state as usize);
+        };
         server::run(config.command, dir, shared_log, reload, events, on_state);
         target.post(WM_DONE, 0);
     });

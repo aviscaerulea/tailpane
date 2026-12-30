@@ -176,7 +176,7 @@ impl Pending {
 }
 
 /// 1 つのコマンドの出力の解釈
-/// 色指定、行頭復帰、行の消去を反映し、ほかの制御文字は捨てる。`Log::open` で作る。
+/// 色指定、行頭復帰、行の消去を反映し、ほかの制御文字（タブを除く）は捨てる。`Log::open` で作る。
 #[derive(Default)]
 pub struct Stream {
     id: usize,

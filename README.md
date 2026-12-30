@@ -71,6 +71,7 @@ tailpane.exe --quit D:\servers\sample.toml
 ```
 
 サーバーが止まるまで待ってから次へ進むには、コマンドプロンプトでは先頭に `start /wait` を付け、PowerShell では `Start-Process -Wait` で実行します。
+待っている間に起動か再起動をすると、tailpane は動き続け、`--quit` は終了コード 1 で終わります。
 
 ## 設定
 
