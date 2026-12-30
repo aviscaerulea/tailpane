@@ -15,7 +15,7 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// アイコンの表示
+    /// アイコンの用意（表示するには `add` を呼ぶ）
     /// 操作があると、`hwnd` に `message` が届く（形式は `NOTIFYICON_VERSION_4`）。
     pub fn new(hwnd: HWND, message: u32, icon: HICON, title: &str) -> Self {
         let mut data = NOTIFYICONDATAW {
@@ -30,15 +30,13 @@ impl Tray {
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         let mut tray = Self { data };
         tray.write_title(title);
-        tray.add();
         tray
     }
 
-    /// 通知領域への登録
-    /// 通知領域が作り直されたとき（`is_recreated`）にも呼ぶ。
-    pub fn add(&self) {
-        self.notify(NIM_ADD);
-        self.notify(NIM_SETVERSION);
+    /// 通知領域への登録（戻り値は成功したか）
+    /// 通知領域が作り直されたとき（`is_recreated`）にも呼ぶ。登録済みなら内容を更新する。
+    pub fn add(&self) -> bool {
+        (self.notify(NIM_ADD) || self.notify(NIM_MODIFY)) && self.notify(NIM_SETVERSION)
     }
 
     /// マウスを重ねたときに出す文字の変更
@@ -56,9 +54,9 @@ impl Tray {
         self.data.szTip = tip;
     }
 
-    /// 通知領域への指示
-    fn notify(&self, message: NOTIFY_ICON_MESSAGE) {
-        let _ = unsafe { Shell_NotifyIconW(message, &self.data) };
+    /// 通知領域への指示（戻り値は成功したか）
+    fn notify(&self, message: NOTIFY_ICON_MESSAGE) -> bool {
+        unsafe { Shell_NotifyIconW(message, &self.data) }.as_bool()
     }
 }
 

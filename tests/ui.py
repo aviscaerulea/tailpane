@@ -135,7 +135,8 @@ class FakeTray:
     Windows はアイコンの指示を、同じデスクトップの Shell_TrayWnd へ WM_COPYDATA で送る。
     """
 
-    def __init__(self):
+    def __init__(self, refusals=0):
+        self.refusals, self.registered = refusals, False
         self.calls, self.title, self.window, self.message, self.version = [], "", None, 0, 0
         ready = threading.Event()
         threading.Thread(target=self._run, args=(ready,), daemon=True).start()
@@ -162,10 +163,13 @@ class FakeTray:
         if call in (NIM_ADD, NIM_MODIFY) and flags & 4:
             self.title = raw[32:288].decode("utf-16-le").split("\0")[0]
             self.message = notify
-        if call == NIM_SETVERSION:
+        if call == NIM_ADD:
+            self.registered = self.refusals == 0
+            self.refusals = max(self.refusals - 1, 0)
+        if call == NIM_SETVERSION and self.registered:
             self.version = struct.unpack_from("<I", raw, 808)[0]
         self.calls.append(call)
-        return 1
+        return int(self.registered)
 
     def act(self, event):
         """アイコンの操作の通知"""
@@ -796,6 +800,18 @@ def scene_tray():
     user.PostMessageW(app.window, WM_ENDSESSION, 1, LOGOFF)
     check("END-5 隠れていても、サインアウトの間はウィンドウを出す", until(app.visible, 0.8) and not app.exited(0))
     check("END-5 隠れていても、サインアウトで停止コマンドを実行する", app.exited() and mark.read_text().count("x") == 3)
+
+
+def scene_tray_retry():
+    """通知領域への登録の失敗とやり直し"""
+    tray = FakeTray(refusals=1)
+    path = config("retry", SERVER, tray="")
+    app = App(path).find()
+    check("WIN-5 アイコンの登録に失敗したらやり直す", until(lambda: tray.version == 4, 5), tray.calls)
+    time.sleep(1.5)
+    check("WIN-5 登録できたらやり直しを止める", tray.calls.count(NIM_ADD) == 2, tray.calls)
+    App(path, option="--quit").exited()
+    app.exited()
 
 
 def scene_quit():

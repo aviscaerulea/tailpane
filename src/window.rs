@@ -43,6 +43,9 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 const FLUSH_TIMER: usize = 1;
 const RESIZE_TIMER: usize = 2;
+const TRAY_TIMER: usize = 3;
+const TRAY_RETRY_INTERVAL_MS: u32 = 1000;
+const TRAY_RETRY_LIMIT: u32 = 60;
 const FLUSH_INTERVAL_MS: u32 = 100;
 
 const KEY_REPEATED: isize = 1 << 30;
@@ -58,7 +61,9 @@ const DEFAULT_SIZE: (i32, i32) = (960, 540);
 
 /// 開いているウィンドウの状態
 struct App {
+    hwnd: HWND,
     tray: Option<Tray>,
+    tray_retries: u32,
     view: View,
     latest: LatestButton,
     log: Arc<Log>,
@@ -144,7 +149,9 @@ pub fn run(
     let title = config.window.title;
     let supervisor = Some(supervisor);
     let app = App {
+        hwnd,
         tray,
+        tray_retries: TRAY_RETRY_LIMIT,
         view,
         latest,
         log,
@@ -155,6 +162,7 @@ pub fn run(
         placement_path,
     };
     APP.set(Some(app));
+    with_app(add_tray);
     show(hwnd, config.window.show, saved, resident);
 
     for (signal, message) in [(signals.restart, WM_RESTART), (signals.quit, WM_STOP)] {
@@ -293,12 +301,22 @@ extern "system" fn on_owner_message(
     // Windows は、全ウィンドウ宛てのメッセージを、親を持つウィンドウには届けない
     if tray::is_recreated(message) {
         with_app(|app| {
-            if let Some(tray) = &app.tray {
-                tray.add();
-            }
+            app.tray_retries = TRAY_RETRY_LIMIT;
+            add_tray(app);
         });
     }
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+/// 通知領域への登録（失敗したら、上限の回数まで時間をおいてやり直す）
+fn add_tray(app: &mut App) {
+    let Some(tray) = &app.tray else { return };
+    if tray.add() || app.tray_retries == 0 {
+        let _ = unsafe { KillTimer(Some(app.hwnd), TRAY_TIMER) };
+    } else {
+        app.tray_retries -= 1;
+        unsafe { SetTimer(Some(app.hwnd), TRAY_TIMER, TRAY_RETRY_INTERVAL_MS, None) };
+    }
 }
 
 /// 前回の位置での表示（常駐していて最小化で始めるときは、隠したままにする）
@@ -366,6 +384,7 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
         WM_LOG => {
             unsafe { SetTimer(Some(hwnd), FLUSH_TIMER, FLUSH_INTERVAL_MS, None) };
         }
+        WM_TIMER if wparam.0 == TRAY_TIMER => with_app(add_tray),
         WM_TIMER => {
             let _ = unsafe { KillTimer(Some(hwnd), wparam.0) };
             if unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } {
