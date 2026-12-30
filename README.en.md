@@ -1,0 +1,97 @@
+# tailpane
+[![日本語](https://img.shields.io/badge/lang-日本語-red)](README.md)
+[![English](https://img.shields.io/badge/lang-English-blue)](README.en.md)
+
+A Windows app that starts a long-running command, such as a server, and keeps streaming its output into a dedicated window.
+It lives in the system tray and takes up neither a terminal nor the taskbar.
+The executable is under 1MB, never uses the GPU, and uses no CPU while there is no output.
+
+## Features
+
+- Start and stop for you: Starts the server when launched, and stops it on exit
+- Lives in the tray: When the window is closed, hides in the tray and keeps the server running
+- Log view: Shows the output in color and scrolls along with new lines
+- Bounded memory: When the log exceeds the set number of lines, removes the oldest lines
+- Unobtrusive launch: Opens without taking the focus from the app you are typing in
+- Reusable: Runs another server in another window when given a different settings file
+
+## Installation
+
+### Requirements
+
+- Windows 11
+
+### Steps
+
+#### From the release ZIP
+
+1. Download `tailpane-<version>-x64.zip` from the [release page](https://github.com/aviscaerulea/tailpane/releases/latest)
+2. Extract it to any folder
+
+#### From Scoop
+
+```powershell
+scoop bucket add private https://github.com/aviscaerulea/scoop-bucket-private
+scoop install private/tailpane
+```
+
+The bucket is private, so first register a GitHub token that can read this repository with `scoop config gh_token <token>`.
+To update, exit tailpane and then run `scoop update tailpane`.
+
+#### Uninstall
+
+After you remove the app, `%LOCALAPPDATA%\tailpane`, which records the window position and size, remains.
+Delete it if you do not need it.
+
+## Usage
+
+Create a settings file for each server and pass it as the argument.
+
+```bat
+tailpane.exe D:\servers\sample.toml
+```
+
+To start it automatically when you sign in, put a shortcut with this command in the startup folder (`shell:startup`).
+
+| Action | Result |
+| --- | --- |
+| Close or minimize the window | Hides in the tray (the server keeps running) |
+| Click the tray icon | Opens the window |
+| Right-click the tray icon and choose 「終了」 (Exit) | Stops the server and exits |
+| Press F5, or launch again with the same settings file | Restarts the server in the same window |
+| Drag, then Ctrl+C | Selects and copies the log |
+| 「最新」 (Latest) button, or Ctrl+End | Returns to the end of the log and follows new lines (the button appears only while you are viewing past lines) |
+
+To exit from the command line, pass `--quit` followed by the same settings file that you launched it with.
+
+```bat
+tailpane.exe --quit D:\servers\sample.toml
+```
+
+To wait until the server has stopped before going on, put `start /wait` in front of the command in Command Prompt, or run it with `Start-Process -Wait` in PowerShell.
+
+## Configuration
+
+Copy `tailpane.example.toml` and edit it. The file also describes every setting (in Japanese).
+
+| Setting | Description |
+| --- | --- |
+| `[command] start` | Command that starts the server (required) |
+| `[command] before` | Command to run before the start |
+| `[command] stop` | Command that stops the server |
+| `[window] title` | Window title |
+| `[window] tray` | When `false`, appears in the taskbar instead of living in the tray, and exits when closed |
+| `[log] font`, `font_size` | Font and text size of the log |
+| `[log] max_lines` | Number of lines to keep |
+| `[log] bold_pattern` | Regular expression that selects the lines to show in bold |
+| `[log] bold_color` | Text color of the lines shown in bold |
+
+## Limitations
+
+- The output is read as UTF-8. Output in any other encoding is garbled
+- Emoji in the output appear as square symbols when the chosen font does not have them
+- When tailpane is force-terminated, for example from Task Manager, the command that stops the server is not run
+
+## License
+
+This is a personal tool, and no license is granted.

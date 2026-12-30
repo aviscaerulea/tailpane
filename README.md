@@ -1,4 +1,6 @@
 # tailpane
+[![日本語](https://img.shields.io/badge/lang-日本語-red)](README.md)
+[![English](https://img.shields.io/badge/lang-English-blue)](README.en.md)
 
 サーバーなどの常駐コマンドを起動し、その出力を専用のウィンドウに流し続ける Windows アプリです。
 ターミナルもタスクバーも占有せず、システムトレイに常駐します。
@@ -13,13 +15,39 @@
 - 邪魔をしない起動：入力中のアプリからフォーカスを奪わずに開く
 - 使い回し：設定ファイルを替えると、別のサーバーを別のウィンドウで動かす
 
-## 動作要件
+## インストール
+
+### 動作要件
 
 - Windows 11
 
+### 手順
+
+#### リリースの ZIP から
+
+1. [リリースページ](https://github.com/aviscaerulea/tailpane/releases/latest)から `tailpane-<バージョン>-x64.zip` をダウンロードする
+2. 好きなフォルダーに展開する
+
+#### Scoop から
+
+```powershell
+scoop bucket add private https://github.com/aviscaerulea/scoop-bucket-private
+scoop install private/tailpane
+```
+
+非公開のバケットなので、先に `scoop config gh_token <トークン>` で、このリポジトリを読める GitHub のトークンを登録してください。
+更新するときは、先に tailpane を終了します。
+次に `scoop update tailpane` を実行します。
+
+#### アンインストール
+
+アプリを消した後に、ウィンドウの位置と大きさを記録した `%LOCALAPPDATA%\tailpane` が残ります。
+不要なら削除してください。
+
 ## 使い方
 
-サーバーごとに設定ファイルを作り、引数に渡して起動します。
+サーバーごとに設定ファイルを作ります。
+起動するときは、そのファイルを引数に渡します。
 
 ```bat
 tailpane.exe D:\servers\sample.toml
@@ -46,7 +74,9 @@ tailpane.exe --quit D:\servers\sample.toml
 
 ## 設定
 
-`tailpane.example.toml` を写して書き換えます。すべての項目の説明もこのファイルにあります。
+まず `tailpane.example.toml` を写します。
+次に、写したファイルを書き換えます。
+すべての項目の説明は `tailpane.example.toml` にあります。
 
 | 項目 | 内容 |
 | --- | --- |
@@ -62,15 +92,10 @@ tailpane.exe --quit D:\servers\sample.toml
 
 ## 制限事項
 
-- 出力は UTF-8 として読みます。ほかの文字コードの出力は文字化けします
-- 出力の中の絵文字は、指定したフォントになければ四角の記号になります
-- tailpane をタスクマネージャーなどで強制終了すると、サーバーを止めるコマンドは実行されません
+- 出力は UTF-8 として読むため、ほかの文字コードの出力は文字化けする
+- 出力の中の絵文字は、指定したフォントになければ四角の記号になる
+- タスクマネージャーなどで強制終了した tailpane は、サーバーを止めるコマンドを実行しない
 
-## ビルド
+## ライセンス
 
-[Rust](https://www.rust-lang.org/) と [Task](https://taskfile.dev/) を使います。
-次のコマンドが `out\tailpane.exe` を作ります。
-
-```bash
-task release
-```
+個人用のツールのため、ライセンスを付与していません。
