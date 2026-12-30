@@ -44,7 +44,7 @@ WM_CUT, WM_PASTE = 0x300, 0x302
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x200, 0x201, 0x202
 WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MOUSEWHEEL = 0x204, 0x205, 0x20A
 EM_GETSEL, EM_SETSEL, EM_LINESCROLL = 0xB0, 0xB1, 0xB6
-EM_GETLINECOUNT, EM_LINEINDEX, EM_GETFIRSTVISIBLELINE = 0xBA, 0xBB, 0xCE
+EM_GETLINECOUNT, EM_LINEINDEX, EM_GETFIRSTVISIBLELINE, EM_POSFROMCHAR = 0xBA, 0xBB, 0xCE, 0xD6
 SB_TOP, SB_BOTTOM, VK_F5 = 6, 7, 0x74
 SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
 WM_COPYDATA, WM_CONTEXTMENU, WM_SYSCOMMAND, SC_MINIMIZE = 0x4A, 0x7B, 0x112, 0xF020
@@ -232,9 +232,9 @@ class App:
 
     def lines_below(self):
         """画面の下に隠れている行の数"""
-        height = client_height(self.view)
-        shown = height // self.line_height()
-        return self.send(EM_GETLINECOUNT) - self.send(EM_GETFIRSTVISIBLELINE) - shown
+        last = self.send(EM_LINEINDEX, self.send(EM_GETLINECOUNT) - 1)
+        y = C.c_short(self.send(EM_POSFROMCHAR, last) >> 16).value
+        return (y - client_height(self.view)) // self.line_height() + 1
 
     def stays_on_wheel_down(self):
         """ホイールを下へ回しても表示位置が変わらないか"""
@@ -482,7 +482,7 @@ def scene_scroll():
     app.shows("row 0000699")
     time.sleep(0.3)
     check("OUT-3 上限の行数だけ残す", app.text().count("row") == 500, app.text().count("row"))
-    check("OUT-8 末尾に追従する", app.lines_below() <= 2, app.lines_below())
+    check("OUT-8 末尾に追従する", app.lines_below() <= 1, app.lines_below())
     check("OUT-14 末尾より先へは動かない", app.stays_on_wheel_down())
     first = app.send(EM_GETFIRSTVISIBLELINE)
     for delta in (120, 60, 60):
@@ -503,7 +503,7 @@ def scene_scroll():
     check("OUT-16 ボタンの外で離すと移らない", app.lines_below() > 2, app.lines_below())
     for message in (WM_LBUTTONDOWN, WM_LBUTTONUP):
         user.PostMessageW(button, message, 0, 5 << 16 | 5)
-    check("OUT-16 ボタンで末尾へ戻る", until(lambda: app.lines_below() <= 2, 1), app.lines_below())
+    check("OUT-16 ボタンで末尾へ戻る", until(lambda: app.lines_below() <= 1, 1), app.lines_below())
     check("OUT-15 末尾ではボタンを隠す", until(lambda: not shown(), 1))
     app.send(EM_LINESCROLL, 0, -250)
     top = app.top_line()
@@ -512,7 +512,7 @@ def scene_scroll():
     time.sleep(0.3)
     check("OUT-9 さかのぼった位置を保つ", app.top_line() == top, f"{top} -> {app.top_line()}")
     app.send(WM_VSCROLL, SB_BOTTOM)
-    check("OUT-8 末尾へ戻れる", app.lines_below() <= 2, app.lines_below())
+    check("OUT-8 末尾へ戻れる", app.lines_below() <= 1, app.lines_below())
     app.close()
 
 
@@ -597,7 +597,7 @@ def scene_resize():
         ("最小化から戻した後", lambda: (app.show(SW_MINIMIZE), app.show(SW_RESTORE))),
     ):
         change()
-        check(f"OUT-8 {name}も追従する", app.shows("row 0000099") and app.lines_below() <= 2, app.lines_below())
+        check(f"OUT-8 {name}も追従する", app.shows("row 0000099") and app.lines_below() <= 1, app.lines_below())
     app.shows("last")
     app.send(WM_VSCROLL, SB_TOP)
     app.move(700, 420)
@@ -607,7 +607,7 @@ def scene_resize():
     check("WIN-3 最小化して始める", bool(user.IsIconic(W.HWND(app.window))))
     time.sleep(1)
     app.show(SW_RESTORE)
-    check("OUT-8 最小化して始めても追従する", app.shows("row 0000099") and app.lines_below() <= 2, app.lines_below())
+    check("OUT-8 最小化して始めても追従する", app.shows("row 0000099") and app.lines_below() <= 1, app.lines_below())
     app.close()
     app = App(config("drag", script("drag", ROWS + "rows(0, 1000, .05)\n"))).find()
     app.shows("row 0000010")
@@ -789,7 +789,7 @@ def scene_tray():
     check("WIN-6 閉じると隠れて動き続ける", hidden and not app.exited(0.5) and not mark.exists())
     tray.act(NIN_SELECT)
     check("WIN-7 アイコンのクリックで開く", until(app.visible, 2) and app.input_state().active == app.window)
-    check("OUT-8 WIN-11 隠れている間の行も表示して末尾にいる", app.shows("row 0000199") and app.lines_below() <= 1, app.lines_below())
+    check("OUT-8 WIN-11 隠れている間の行も表示して末尾にいる", app.shows("row 0000199") and app.lines_below() == 0, app.lines_below())
     user.PostMessageW(app.window, WM_SYSCOMMAND, SC_MINIMIZE, 0)
     check("WIN-6 最小化でも隠れる", until(lambda: not app.visible(), 2))
     tray.act(NIN_SELECT)
