@@ -188,7 +188,6 @@ enum Escape {
     Start,
     Csi(String),
     Osc,
-    OscEnd,
 }
 
 impl Stream {
@@ -240,24 +239,25 @@ impl Stream {
                 Escape::Start => match c {
                     '[' => self.escape = Escape::Csi(String::new()),
                     ']' => self.escape = Escape::Osc,
-                    _ => {}
+                    '\x20'..='\x7e' => {}
+                    _ => self.put(c, lines),
                 },
                 Escape::Csi(mut params) => match c {
                     '\x40'..='\x7e' => self.control(c, &params),
-                    _ => {
+                    '\x20'..='\x3f' => {
                         if params.len() < 64 {
                             params.push(c);
                         }
                         self.escape = Escape::Csi(params);
                     }
+                    _ => self.put(c, lines),
                 },
                 Escape::Osc => match c {
                     '\x07' => {}
-                    '\x1b' => self.escape = Escape::OscEnd,
+                    '\x1b' => self.escape = Escape::Start,
                     '\n' => self.put(c, lines),
                     _ => self.escape = Escape::Osc,
                 },
-                Escape::OscEnd => {}
             }
         }
     }
@@ -651,6 +651,23 @@ mod tests {
     fn out_7_終端のない文字列の制御を改行で打ち切る() {
         let changes = feed(&[b"one\x1b]0;title\ntwo\n"]);
         assert_eq!(texts(&changes), ["one", "two"]);
+    }
+
+    #[test]
+    fn out_7_途中で切れた制御の後の文字を残す() {
+        let cases: [(&str, &[&str]); 8] = [
+            ("a\x1b[3\nTraceback\n", &["a", "Traceback"]),
+            ("a\x1b[3\x1b[0mb\n", &["ab"]),
+            ("a\x1b[3\rb\n", &["b"]),
+            ("a\x1b[3あ\n", &["aあ"]),
+            ("a\x1b]0;t\x1b[31mb\n", &["ab"]),
+            ("a\x1b]0;t\x1b\nb\n", &["a", "b"]),
+            ("a\x1b\nb\n", &["a", "b"]),
+            ("a\x1b\x1b[31mb\n", &["ab"]),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(texts(&feed(&[text.as_bytes()])), expected, "{text:?}");
+        }
     }
 
     #[test]
