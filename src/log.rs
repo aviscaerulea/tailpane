@@ -254,6 +254,7 @@ impl Stream {
                 Escape::Osc => match c {
                     '\x07' => {}
                     '\x1b' => self.escape = Escape::OscEnd,
+                    '\n' => self.put(c, lines),
                     _ => self.escape = Escape::Osc,
                 },
                 Escape::OscEnd => {}
@@ -644,6 +645,12 @@ mod tests {
     fn out_7_ほかの制御文字を捨てる() {
         let changes = feed(&[b"\x1b]0;title\x07a\x07b\x1b[2Jc\td\x1b]8;;u\x1b\\e\n"]);
         assert_eq!(texts(&changes), ["abc\tde"]);
+    }
+
+    #[test]
+    fn out_7_終端のない文字列の制御を改行で打ち切る() {
+        let changes = feed(&[b"one\x1b]0;title\ntwo\n"]);
+        assert_eq!(texts(&changes), ["one", "two"]);
     }
 
     #[test]
