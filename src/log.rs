@@ -186,8 +186,9 @@ enum Escape {
     #[default]
     None,
     Start,
+    Intermediate,
     Csi(String),
-    Osc,
+    Text,
 }
 
 impl Stream {
@@ -238,8 +239,14 @@ impl Stream {
                 Escape::None => self.put(c, lines),
                 Escape::Start => match c {
                     '[' => self.escape = Escape::Csi(String::new()),
-                    ']' => self.escape = Escape::Osc,
-                    '\x20'..='\x7e' => {}
+                    ']' | 'P' | 'X' | '^' | '_' => self.escape = Escape::Text,
+                    '\x20'..='\x2f' => self.escape = Escape::Intermediate,
+                    '\x30'..='\x7e' => {}
+                    _ => self.put(c, lines),
+                },
+                Escape::Intermediate => match c {
+                    '\x20'..='\x2f' => self.escape = Escape::Intermediate,
+                    '\x30'..='\x7e' => {}
                     _ => self.put(c, lines),
                 },
                 Escape::Csi(mut params) => match c {
@@ -252,11 +259,11 @@ impl Stream {
                     }
                     _ => self.put(c, lines),
                 },
-                Escape::Osc => match c {
+                Escape::Text => match c {
                     '\x07' => {}
                     '\x1b' => self.escape = Escape::Start,
                     '\n' => self.put(c, lines),
-                    _ => self.escape = Escape::Osc,
+                    _ => self.escape = Escape::Text,
                 },
             }
         }
@@ -668,6 +675,14 @@ mod tests {
         for (text, expected) in cases {
             assert_eq!(texts(&feed(&[text.as_bytes()])), expected, "{text:?}");
         }
+    }
+
+    #[test]
+    fn out_7_長いエスケープシーケンスと文字列の制御を捨てる() {
+        let text = b"a\x1b(B\x1b[mb\x1bP1$r0m\x1b\\c\x1b_x\x1b\\d\x1b^x\x1b\\e\x1bXx\x1b\\f\x1b([g\x1b(\nh\n";
+        assert_eq!(texts(&feed(&[text])), ["abcdefg", "h"]);
+        let chunks: Vec<&[u8]> = text.chunks(1).collect();
+        assert_eq!(texts(&feed(&chunks)), ["abcdefg", "h"]);
     }
 
     #[test]
