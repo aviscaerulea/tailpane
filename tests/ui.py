@@ -1016,6 +1016,7 @@ def run_scene(name):
     return failed
 
 
+sys.stdout.reconfigure(encoding="utf-8")
 failed = False
 if len(sys.argv) == 3 and sys.argv[1] == "--scene":
     with tempfile.TemporaryDirectory(prefix="tailpane-ui-", ignore_cleanup_errors=True) as folder:
