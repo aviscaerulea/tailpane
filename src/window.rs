@@ -430,7 +430,7 @@ extern "system" fn on_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
         WM_CTLCOLORBTN => {
             return LRESULT(unsafe { GetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND) } as isize);
         }
-        WM_CONTEXTMENU => show_menu(hwnd, lparam),
+        WM_CONTEXTMENU if wparam.0 != hwnd.0 as usize => show_menu(hwnd, lparam),
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
     LRESULT(0)

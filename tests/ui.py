@@ -48,6 +48,7 @@ SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
 WM_COPYDATA, WM_CONTEXTMENU, WM_SYSCOMMAND, SC_MINIMIZE = 0x4A, 0x7B, 0x112, 0xF020
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION, NIN_SELECT, GW_OWNER = 0, 1, 2, 4, 0x400, 4
 GWL_STYLE, WS_MINIMIZEBOX, WS_MAXIMIZEBOX = -16, 0x20000, 0x10000
+WM_NCHITTEST, HTCAPTION, MN_GETHMENU, SC_RESTORE, VK_ESCAPE = 0x84, 2, 0x1E1, 0xF120, 0x1B
 LOGOFF = -0x80000000
 
 user = C.WinDLL("user32", use_last_error=True)
@@ -716,6 +717,15 @@ def scene_menu():
     check("RUN-7 右クリックでメニューが出る", until(menu, 2))
     user.PostMessageW(app.window, WM_KEYDOWN, ord("R"), 0)
     check("RUN-7 メニューから再起動する", app.shows("> echo up", count=2, limit=4))
+    left, top, _, _ = app.rect()
+    points = [y << 16 | (left + 100) for y in range(top, top + 100)]
+    caption = next(point for point in points if user.SendMessageW(app.window, WM_NCHITTEST, 0, point) == HTCAPTION)
+    user.PostMessageW(app.window, WM_CONTEXTMENU, app.window, caption)
+    popup = until(menu, 2)
+    first = user.GetMenuItemID(W.HMENU(user.SendMessageW(popup, MN_GETHMENU, 0, 0)), 0) if popup else None
+    check("タイトルバーの右クリックでシステムメニューが出る", first == SC_RESTORE, first)
+    user.PostMessageW(app.window, WM_KEYDOWN, VK_ESCAPE, 0)
+    until(lambda: not menu(), 2)
     app.close()
 
 
