@@ -45,5 +45,6 @@
 ## 参考
 
 - README.md
+- constitution.md
 - spec.md
 - tailpane.example.toml
