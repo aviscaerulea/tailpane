@@ -27,6 +27,8 @@
 !/assets/**
 !/tests/
 !/tests/**
+!/docs/
+!/docs/**
 
 # 管理対象内の除外：秘匿情報
 .env

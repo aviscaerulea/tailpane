@@ -6,6 +6,8 @@ A Windows app that starts a long-running command, such as a server, and keeps st
 It lives in the system tray and takes up neither a terminal nor the taskbar.
 The executable is under 1MB, never uses the GPU, and uses no CPU while there is no output.
 
+![A window showing the server log in color](docs/screenshot.png)
+
 ## Features
 
 - Start and stop for you: Starts the server when launched, and stops it on exit
