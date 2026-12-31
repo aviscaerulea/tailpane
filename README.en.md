@@ -58,7 +58,7 @@ To start it automatically when you sign in, put a shortcut with this command in 
 | Close or minimize the window | Hides in the tray (the server keeps running) |
 | Click the tray icon | Opens the window |
 | Right-click the tray icon and choose 「終了」 (Exit) | Stops the server and exits |
-| Right-click the tray icon and choose 「GitHub を開く」 (Open GitHub) | Opens this project's page in the browser (the same menu shows the version) |
+| Right-click the tray icon and choose the version at the top | Opens the GitHub page in the browser |
 | Press F5, or launch again with the same settings file | Restarts the server in the same window |
 | Drag, then Ctrl+C | Selects and copies the log |
 | 「最新」 (Latest) button, or Ctrl+End | Returns to the end of the log and follows new lines (the button appears only while you are viewing past lines) |

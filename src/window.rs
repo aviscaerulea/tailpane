@@ -61,7 +61,6 @@ const MENU_RESTART: usize = 4;
 const MENU_OPEN: usize = 5;
 const MENU_QUIT: usize = 6;
 const MENU_GITHUB: usize = 7;
-const MENU_LABEL: usize = 0;
 const MENU_SEPARATOR: (usize, PCWSTR) = (0, PCWSTR::null());
 
 const DEFAULT_SIZE: (i32, i32) = (960, 540);
@@ -566,11 +565,10 @@ fn on_tray(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
         WM_CONTEXTMENU => {
             let version = wide(concat!("tailpane v", env!("CARGO_PKG_VERSION")));
             let items = [
+                (MENU_GITHUB, pcwstr(&version)),
+                MENU_SEPARATOR,
                 (MENU_OPEN, w!("開く(&O)")),
                 (MENU_RESTART, w!("サーバーを再起動(&R)")),
-                MENU_SEPARATOR,
-                (MENU_LABEL, pcwstr(&version)),
-                (MENU_GITHUB, w!("GitHub を開く(&G)")),
                 MENU_SEPARATOR,
                 (MENU_QUIT, w!("終了(&X)")),
             ];
@@ -623,8 +621,6 @@ fn choose(hwnd: HWND, point: POINT, items: &[(usize, PCWSTR)]) -> usize {
         for item in items {
             let kind = if *item == MENU_SEPARATOR {
                 MF_SEPARATOR
-            } else if item.0 == MENU_LABEL {
-                MF_STRING | MF_GRAYED
             } else {
                 MF_STRING
             };

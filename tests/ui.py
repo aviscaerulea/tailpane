@@ -822,8 +822,8 @@ def scene_tray():
     popup = until(lambda: user.FindWindowExW(None, None, "#32768", None), 2)
     items = menu_items(popup) if popup else []
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
-    check("WIN-8 メニューにバージョンを選べない項目で出す", (f"tailpane v{version}", False) in items, items)
-    check("WIN-8 メニューに GitHub を開く項目を出す", ("GitHub を開く(&G)", True) in items, items)
+    names = [f"tailpane v{version}", "開く(&O)", "サーバーを再起動(&R)", "終了(&X)"]
+    check("WIN-8 メニューの項目を上から順に出す", [item for item in items if item[0]] == [(name, True) for name in names], items)
     user.PostMessageW(app.window, WM_KEYDOWN, VK_ESCAPE, 0)
     until(lambda: not user.FindWindowExW(None, None, "#32768", None), 2)
     check("WIN-8 アイコンの右クリックでメニューを出して開く", choose("O") and until(app.visible, 2))
