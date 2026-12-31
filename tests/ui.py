@@ -844,6 +844,13 @@ def scene_tray():
     check("END-5 隠れていても、サインアウトの間はウィンドウを出す", until(app.visible, 0.8) and not app.exited(0))
     check("END-5 隠れていても、サインアウトで停止コマンドを実行する", app.exited() and mark.read_text().count("x") == 3)
 
+    app = App(path).find()
+    app.shows("row 0000199")
+    owner = user.GetWindow(W.HWND(app.window), GW_OWNER)
+    for window in (app.window, owner):
+        user.PostMessageW(W.HWND(window), WM_CLOSE, 0, 0)
+    check("END-11 全ウィンドウを閉じると停止コマンドを実行して終わる", app.exited() and mark.read_text().count("x") == 4, mark.read_text())
+
 
 def scene_tray_retry():
     """通知領域への登録の失敗とやり直し"""

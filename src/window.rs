@@ -324,6 +324,10 @@ extern "system" fn on_owner_message(
             add_tray(app);
         });
     }
+    if message == WM_CLOSE {
+        request(Event::Quit);
+        return LRESULT(0);
+    }
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
