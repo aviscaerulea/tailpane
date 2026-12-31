@@ -448,16 +448,14 @@ ROWS = "import sys, time, pathlib\ndef rows(a, b, gap=0):\n    for i in range(a,
 
 def scene_output():
     """出力の表示"""
+    console = "import ctypes\nprint('console', ctypes.windll.kernel32.GetConsoleWindow())\n"
     stamp = "print('stamp', time.time())\ntime.sleep(1000)\n"
-    app = App(config("output", script("output", "import time\ntime.sleep(.5)\n" + stamp), window='title = "試験"')).find()
+    app = App(config("output", script("output", "import time\ntime.sleep(.5)\n" + console + stamp), window='title = "試験"')).find()
     shown = app.shows("stamp ")
     delay = time.time() - float(app.text().split("stamp ")[1].split()[0]) if shown else None
     check("OUT-1 1 秒以内に表示する", shown and delay < 1, delay)
     check("WIN-1 設定したタイトルを出す", app.title() == "試験", app.title())
-    console, visible = None, []
-    while console := user.FindWindowExW(None, console, "ConsoleWindowClass", None):
-        visible += [console] * bool(user.IsWindowVisible(W.HWND(console)))
-    check("RUN-8 コンソールのウィンドウを出さない", not visible, visible)
+    check("RUN-8 コンソールのウィンドウを出さない", "console 0\n" in app.text().replace("\r", "\n"), app.text())
     check("OUT-14 1 画面に収まるログは動かない", app.stays_on_wheel_down())
     gpu = [name for name in app.modules() if name.startswith(("d3d", "dxgi", "opengl", "vulkan"))]
     check("OUT-13 GPU を使わない", not gpu, gpu)
