@@ -31,12 +31,12 @@ before = "wslc stop sample >nul 2>&1 & exit 0"
 alongside = ""
 
 # サーバーの停止
-# 再起動と終了のときに実行し、start が終わるのを待つ。
+# 再起動と終了のときに実行し、stop と start が終わるのを待つ。
 # 省略か空文字のとき、start で起動したプロセスを強制終了する。
 stop = "wslc stop sample"
 
 # 停止を待つ上限（秒、既定は 30）
-# 超えると、start で起動したプロセスを強制終了する。
+# 超えると、stop と start のうち終わっていない方を強制終了する。
 stop_timeout_sec = 30
 
 # ウィンドウ

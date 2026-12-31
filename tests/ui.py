@@ -763,7 +763,9 @@ def scene_menu():
     menu = lambda: user.FindWindowExW(None, None, "#32768", None)
     for message in (WM_RBUTTONDOWN, WM_RBUTTONUP):
         user.PostMessageW(app.view, message, 0, 40 << 16 | 40)
-    check("RUN-7 右クリックでメニューが出る", until(menu, 2))
+    popup = until(menu, 2)
+    items = [text.split("(")[0] for text, enabled in menu_items(popup) if enabled and text] if popup else []
+    check("RUN-7 OUT-19 右クリックでメニューが出る", items == ["コピー", "すべて選択", "末尾へ移動", "サーバーを再起動"], items)
     user.PostMessageW(app.window, WM_KEYDOWN, ord("R"), 0)
     check("RUN-7 メニューから再起動する", app.shows("> echo up", count=2, limit=4))
     left, top, _, _ = app.rect()
