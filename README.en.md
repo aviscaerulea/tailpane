@@ -1,10 +1,13 @@
 # tailpane
 [![日本語](https://img.shields.io/badge/lang-日本語-red)](README.md)
 [![English](https://img.shields.io/badge/lang-English-blue)](README.en.md)
+[![Release](https://img.shields.io/github/v/release/aviscaerulea/tailpane)](https://github.com/aviscaerulea/tailpane/releases/latest)
+[![Build](https://github.com/aviscaerulea/tailpane/actions/workflows/release.yml/badge.svg)](https://github.com/aviscaerulea/tailpane/actions/workflows/release.yml)
 
 A Windows app that starts a long-running command, such as a server, and keeps streaming its output into a dedicated window.
 It lives in the system tray and takes up neither a terminal nor the taskbar.
 The executable is under 1MB, never uses the GPU, and uses no CPU while there is no output.
+The app itself, not counting the server and other processes it starts, uses about 4 to 7MB of memory (for reference).
 
 ![A window showing the server log in color](docs/screenshot.png)
 
@@ -25,20 +28,10 @@ The executable is under 1MB, never uses the GPU, and uses no CPU while there is 
 
 ### Steps
 
-#### From the release ZIP
-
 1. Download `tailpane-<version>-x64.zip` from the [release page](https://github.com/aviscaerulea/tailpane/releases/latest)
 2. Extract it to any folder
 
-#### From Scoop
-
-```powershell
-scoop bucket add private https://github.com/aviscaerulea/scoop-bucket-private
-scoop install private/tailpane
-```
-
-This repository is private, so first register a GitHub token that can read it with `scoop config gh_token <token>`.
-To update, exit tailpane and then run `scoop update tailpane`.
+To update, exit tailpane and then overwrite the files with the contents of the new ZIP.
 
 #### Uninstall
 
@@ -82,7 +75,7 @@ Copy `tailpane.example.toml` and edit it. The file also describes every setting 
 | Setting | Description |
 | --- | --- |
 | `[command] start` | Command that starts the server (required) |
-| `[command] start_direct` | When `true`, runs `start` without Command Prompt to use less memory |
+| `[command] start_direct` | When `true`, runs `start` without Command Prompt to use about 10MB less memory |
 | `[command] before` | Command to run before the start |
 | `[command] stop` | Command that stops the server |
 | `[window] title` | Window title |

@@ -1,10 +1,13 @@
 # tailpane
 [![日本語](https://img.shields.io/badge/lang-日本語-red)](README.md)
 [![English](https://img.shields.io/badge/lang-English-blue)](README.en.md)
+[![Release](https://img.shields.io/github/v/release/aviscaerulea/tailpane)](https://github.com/aviscaerulea/tailpane/releases/latest)
+[![Build](https://github.com/aviscaerulea/tailpane/actions/workflows/release.yml/badge.svg)](https://github.com/aviscaerulea/tailpane/actions/workflows/release.yml)
 
 サーバーなどの常駐コマンドを起動し、その出力を専用のウィンドウに流し続ける Windows アプリです。
 ターミナルもタスクバーも占有せず、システムトレイに常駐します。
 実行ファイルは 1MB 未満で、GPU を使わず、出力がない間は CPU も使いません。
+メモリの使用量は、動かすサーバーなどを除いた本体だけで 4〜7MB ほどです（参考値）。
 
 ![サーバーのログを色付きで表示しているウィンドウ](docs/screenshot.png)
 
@@ -25,21 +28,11 @@
 
 ### 手順
 
-#### リリースの ZIP から
-
 1. [リリースページ](https://github.com/aviscaerulea/tailpane/releases/latest)から `tailpane-<バージョン>-x64.zip` をダウンロードする
 2. 好きなフォルダーに展開する
 
-#### Scoop から
-
-```powershell
-scoop bucket add private https://github.com/aviscaerulea/scoop-bucket-private
-scoop install private/tailpane
-```
-
-このリポジトリは非公開なので、先に `scoop config gh_token <トークン>` で、ここを読める GitHub のトークンを登録してください。
 更新するときは、先に tailpane を終了します。
-次に `scoop update tailpane` を実行します。
+次に、新しい ZIP の中身で上書きします。
 
 #### アンインストール
 
@@ -86,7 +79,7 @@ tailpane.exe --quit D:\servers\sample.toml
 | 項目 | 内容 |
 | --- | --- |
 | `[command] start` | サーバーを起動するコマンド（必須） |
-| `[command] start_direct` | `true` にすると、`start` をコマンドプロンプトなしで起動し、メモリを減らす |
+| `[command] start_direct` | `true` にすると、`start` をコマンドプロンプトなしで起動し、メモリを 10MB ほど減らす |
 | `[command] before` | 起動前に実行するコマンド |
 | `[command] stop` | サーバーを止めるコマンド |
 | `[window] title` | ウィンドウのタイトル |
