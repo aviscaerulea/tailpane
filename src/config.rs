@@ -119,10 +119,14 @@ fn default_stop_timeout_sec() -> u64 {
 
 /// 設定ファイルの読み込み
 /// `path` を読み、同じ場所に `<名前>.local.toml` があれば、その値で上書きする。
-/// 読めないときと、値が誤っているときは、原因のパスと理由を返す。
+/// 読めないとき、値が誤っているとき、`path` がネットワーク上にあるときは、原因のパスと理由を返す。
 pub fn load(path: &Path) -> Result<Config, String> {
     let describe =
         |path: &Path, reason: String| format!("{}\n\n{}", path.display(), reason.trim_end());
+    if path.to_string_lossy().starts_with(r"\\") {
+        let reason = "ネットワーク上の設定ファイルは使えない。C: などのドライブに置く必要がある";
+        return Err(describe(path, reason.into()));
+    }
     let mut table = read(path).map_err(|reason| describe(path, reason))?;
     let local = path.with_extension("local.toml");
     let mut sources = path.to_owned();
@@ -254,6 +258,23 @@ mod tests {
         assert_eq!(
             load(&path).unwrap().command.start,
             "run --name x -p 1:2 image"
+        );
+        let path = dir.write(
+            "b.toml",
+            "[command]\nstart = '''\nrun  \n\n  \n  image'''\n",
+        );
+        assert_eq!(load(&path).unwrap().command.start, "run image");
+    }
+
+    #[test]
+    fn cfg_6_ネットワーク上の設定ファイルを断る() {
+        let dir = Dir::new("network");
+        let path = dir.write("a.toml", "[command]\nstart = 'server'\n");
+        let path = format!(r"\\?\{}", path.display());
+        let reason = load(Path::new(&path)).unwrap_err();
+        assert!(
+            reason.contains(&path) && reason.contains("ドライブ"),
+            "{reason}"
         );
     }
 

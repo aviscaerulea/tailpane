@@ -93,6 +93,7 @@ Copy `tailpane.example.toml` and edit it. The file also describes every setting 
 - The output is read as UTF-8. Output in any other encoding is garbled
 - Emoji in the output appear as square symbols when the chosen font does not have them
 - When tailpane is force-terminated, for example from Task Manager, the command that stops the server is not run
+- Configuration files on a network path (such as `\\server\share`) are not supported. Keep them on a drive such as `C:`
 
 ## License
 

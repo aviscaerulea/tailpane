@@ -667,7 +667,8 @@ def scene_failure():
     app.close()
     broken = HERE / "broken.toml"
     broken.write_text("[command", encoding="utf-8")
-    for name, path in (("CFG-5 誤った設定", broken), ("CFG-4 ない設定", HERE / "none.toml")):
+    remote = Path(f"\\\\?\\{config('remote', SERVER)}")
+    for name, path in (("CFG-5 誤った設定", broken), ("CFG-4 ない設定", HERE / "none.toml"), ("CFG-6 ネットワーク上の設定", remote)):
         app = App(path)
         dialog = until(lambda: user.FindWindowExW(None, None, "#32770", "tailpane"), 5)
         shown = until(lambda: path.name in " ".join(static_texts(dialog)), 3)
