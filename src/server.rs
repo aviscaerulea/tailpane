@@ -105,7 +105,7 @@ impl<F: Fn(State)> Supervisor<F> {
                 }
             }
         }
-        let server = self.spawn(&self.commands.start);
+        let server = self.spawn_start();
         let alongside = self.spawn(&self.commands.alongside);
         let asked = server
             .as_ref()
@@ -211,12 +211,27 @@ impl<F: Fn(State)> Supervisor<F> {
         }
     }
 
-    /// コマンドの起動（空なら何もしない）
+    /// サーバーの起動
+    fn spawn_start(&self) -> Option<Process> {
+        let start = &self.commands.start;
+        if self.commands.start_direct {
+            self.launch(start, direct(start, &self.dir))
+        } else {
+            self.launch(start, shell(start))
+        }
+    }
+
+    /// サーバー以外のコマンドの起動（空なら何もしない）
     fn spawn(&self, command: &str) -> Option<Process> {
         if command.is_empty() {
             return None;
         }
-        self.say(&format!("> {command}"));
+        self.launch(command, shell(command))
+    }
+
+    /// 設定に書いたコマンドの表示と起動
+    fn launch(&self, text: &str, command: std::process::Command) -> Option<Process> {
+        self.say(&format!("> {text}"));
         Process::spawn(command, &self.dir, self.log.clone(), self.sender.clone())
             .inspect_err(|error| self.say(&format!("コマンドを起動できない：{error}")))
             .ok()
@@ -226,6 +241,31 @@ impl<F: Fn(State)> Supervisor<F> {
     fn say(&self, text: &str) {
         self.log.push(Line::message(text));
     }
+}
+
+/// コマンドプロンプトの 1 行として実行する指定
+fn shell(command: &str) -> std::process::Command {
+    let mut shell = std::process::Command::new("cmd.exe");
+    shell.raw_arg(format!("/d /s /c \"chcp 65001 >nul & {command}\""));
+    shell
+}
+
+/// コマンドプロンプトを介さずに実行する指定
+fn direct(command: &str, dir: &Path) -> std::process::Command {
+    let folder = dir.to_string_lossy();
+    let command = command.replace("%CD%", &folder).replace("%cd%", &folder);
+    let (program, args) = match command.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"'),
+        None => command.split_once([' ', '\t']),
+    }
+    .unwrap_or((&command, ""));
+    let mut direct = if program.contains(['\\', '/']) {
+        std::process::Command::new(dir.join(program))
+    } else {
+        std::process::Command::new(program)
+    };
+    direct.raw_arg(args.trim_start());
+    direct
 }
 
 /// 起動したコマンド。破棄すると、そこから起動したプロセスも含めて強制終了する。
@@ -241,17 +281,16 @@ impl Drop for Process {
 }
 
 impl Process {
-    /// コマンドプロンプトの 1 行としての起動
+    /// 出力をログへ流す起動
     fn spawn(
-        command: &str,
+        mut command: std::process::Command,
         dir: &Path,
         log: Arc<Log>,
         sender: Sender<Event>,
     ) -> std::io::Result<Self> {
         let job = Arc::new(create_job()?);
         let (reader, writer) = std::io::pipe()?;
-        let mut child = std::process::Command::new("cmd.exe")
-            .raw_arg(format!("/d /s /c \"chcp 65001 >nul & {command}\""))
+        let mut child = command
             .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(writer.try_clone()?)
@@ -437,6 +476,55 @@ mod tests {
         let server = Server::start("start = 'start /b ping -n 1000 127.0.0.1& exit 3'");
         assert!(server.wait("終了コード 3", 1));
         server.quit();
+    }
+
+    #[test]
+    fn run_11_直接起動ではコマンドプロンプトを介さない() {
+        let server = Server::start("start = 'cmd.exe /d /c echo a^^b'\nstart_direct = true");
+        assert!(server.wait("a^b", 1));
+        server.quit();
+    }
+
+    #[test]
+    fn run_11_直接起動するコマンドを実行ファイルと引数に分ける() {
+        let dir = Path::new(r"D:\my server");
+        for (start, program, args) in [
+            ("server", "server", ""),
+            (
+                r#"wslc run -v "%CD%:/work" -v "%cd%:/x" image"#,
+                "wslc",
+                r#"run -v "D:\my server:/work" -v "D:\my server:/x" image"#,
+            ),
+            (
+                r#""C:\Program Files\a.exe" --name "x y""#,
+                r"C:\Program Files\a.exe",
+                r#"--name "x y""#,
+            ),
+            (r".\a.exe -v", r"D:\my server\.\a.exe", "-v"),
+            (r"C:\全角　名\a.exe -v", r"C:\全角　名\a.exe", "-v"),
+            (r#""%CD%\bin\a.exe" -v"#, r"D:\my server\bin\a.exe", "-v"),
+        ] {
+            let command = direct(start, dir);
+            assert_eq!(command.get_program(), program, "{start}");
+            assert_eq!(command.get_args().collect::<Vec<_>>(), [args], "{start}");
+        }
+    }
+
+    #[test]
+    fn run_12_直接起動できない理由を示して指示を待つ() {
+        let server = Server::start("start = 'tailpane-no-such-command'\nstart_direct = true");
+        assert!(server.wait("コマンドを起動できない", 1));
+        assert!(!server.thread.is_finished());
+        server.sender.send(Event::Restart).unwrap();
+        assert!(server.wait("コマンドを起動できない", 2));
+        server.quit();
+    }
+
+    #[test]
+    fn end_3_直接起動でも停止コマンドがなければ強制終了する() {
+        let server = Server::start("start = 'ping -n 1000 127.0.0.1'\nstart_direct = true");
+        assert!(server.wait("127.0.0.1", 1));
+        assert!(server.quit() < Duration::from_secs(3));
     }
 
     #[test]

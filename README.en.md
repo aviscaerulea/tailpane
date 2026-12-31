@@ -82,6 +82,7 @@ Copy `tailpane.example.toml` and edit it. The file also describes every setting 
 | Setting | Description |
 | --- | --- |
 | `[command] start` | Command that starts the server (required) |
+| `[command] start_direct` | When `true`, runs `start` without Command Prompt to use less memory |
 | `[command] before` | Command to run before the start |
 | `[command] stop` | Command that stops the server |
 | `[window] title` | Window title |

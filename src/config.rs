@@ -23,6 +23,8 @@ pub struct Config {
 pub struct Command {
     pub start: String,
     #[serde(default)]
+    pub start_direct: bool,
+    #[serde(default)]
     pub before: String,
     #[serde(default)]
     pub alongside: String,
@@ -233,6 +235,7 @@ mod tests {
         let dir = Dir::new("defaults");
         let config = load(&dir.write("a.toml", "[command]\nstart = 'server'\n")).unwrap();
         assert_eq!(config.command.start, "server");
+        assert!(!config.command.start_direct);
         assert_eq!(config.command.before, "");
         assert_eq!(config.command.alongside, "");
         assert_eq!(config.command.stop, "");

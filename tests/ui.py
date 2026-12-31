@@ -470,6 +470,21 @@ def scene_output():
     check("END-3 停止コマンドがなくても閉じる", app.close())
 
 
+def scene_direct():
+    """コマンドプロンプトを介さない起動"""
+    code = "import ctypes, os, sys, time\nprint('parent', os.getppid(), 'folder', sys.argv[1])\n"
+    script("direct", code + "print('console', ctypes.windll.kernel32.GetConsoleWindow())\ntime.sleep(1000)\n")
+    start = f"start = '\"{sys._base_executable}\" -X utf8 -u direct.py \"%CD%\"'\nstart_direct = true"
+    app = App(config("direct", start)).find()
+    check("RUN-11 サーバーを直接起動し、%CD% をフォルダーに置き換える", app.shows(f"parent {app.pid} folder {HERE}"), app.text())
+    check("RUN-8 直接起動でもコンソールのウィンドウを出さない", app.shows("\nconsole 0"), app.text())
+    check("END-3 直接起動でも停止コマンドなしで閉じる", app.close())
+    app = App(config("missing", "start = 'tailpane-no-such-command'\nstart_direct = true")).find()
+    check("RUN-12 起動できない理由を示す", app.shows("コマンドを起動できない"), app.text())
+    check("RUN-12 WIN-1 起動できなくても停止を示して残る", until(lambda: app.title().endswith("（停止）"), 2), app.title())
+    app.close()
+
+
 def scene_scroll():
     """行数の上限とスクロール"""
     if not 2 <= wheel_lines() < WHEEL_PAGESCROLL:
@@ -749,9 +764,14 @@ def scene_container():
         kernel.TerminateProcess(app.process, 1)
         app.exited()
         check("END-6 強制終了ではコンテナが残る", remains())
-        app = App(path).find()
-        check("RUN-1 残ったコンテナを before で回収して起動する", app.shows("\nready", limit=20), app.text())
-        app.close(20)
+        direct = config("container-direct", (
+            f'before = "wslc stop {CONTAINER} >nul 2>&1 & exit 0"\n'
+            f"start = 'wslc run --rm --name {CONTAINER} -v \"%CD%:/work\" tailpane-test'\nstart_direct = true\n"
+            f'stop = "wslc stop {CONTAINER}"'
+        ))
+        app = App(direct).find()
+        check("RUN-1 RUN-11 残ったコンテナを before で回収し、直接起動する", app.shows("\nready", limit=20), app.text())
+        check("END-1 直接起動したコンテナも閉じると止まる", app.close(20) and not remains())
     finally:
         subprocess.run(["wslc", "stop", CONTAINER], capture_output=True)
 

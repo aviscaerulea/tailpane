@@ -86,6 +86,7 @@ tailpane.exe --quit D:\servers\sample.toml
 | 項目 | 内容 |
 | --- | --- |
 | `[command] start` | サーバーを起動するコマンド（必須） |
+| `[command] start_direct` | `true` にすると、`start` をコマンドプロンプトなしで起動し、メモリを減らす |
 | `[command] before` | 起動前に実行するコマンド |
 | `[command] stop` | サーバーを止めるコマンド |
 | `[window] title` | ウィンドウのタイトル |
