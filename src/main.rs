@@ -68,9 +68,9 @@ fn start(path: PathBuf) -> Result<(), String> {
     let Some(signals) = claim(&id)? else {
         return Ok(());
     };
-    let dir = path.parent().unwrap_or(&path).to_owned();
-    let reload = move || config::load(&path).map(|config| config.command);
-    window::run(config, dir, reload, signals, placement::path(&id))
+    let source = path.clone();
+    let reload = move || config::load(&source).map(|config| config.command);
+    window::run(config, path, reload, signals, placement::path(&id))
         .map_err(|error| error.to_string())
 }
 

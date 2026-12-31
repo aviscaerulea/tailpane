@@ -8,6 +8,7 @@ use crate::server::{self, Event, State};
 use crate::tray::{self, Tray};
 use crate::view::{BACKGROUND, View, pcwstr, wide};
 use std::cell::RefCell;
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,7 +33,7 @@ use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetFocus, VK_F5};
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, Result, w};
+use windows::core::{HSTRING, PCWSTR, Result, w};
 
 const ICON: PCWSTR = PCWSTR(1 as _);
 
@@ -61,6 +62,7 @@ const MENU_RESTART: usize = 4;
 const MENU_OPEN: usize = 5;
 const MENU_QUIT: usize = 6;
 const MENU_GITHUB: usize = 7;
+const MENU_CONFIG: usize = 8;
 const MENU_SEPARATOR: (usize, PCWSTR) = (0, PCWSTR::null());
 
 const DEFAULT_SIZE: (i32, i32) = (960, 540);
@@ -77,6 +79,7 @@ struct App {
     sender: Sender<Event>,
     supervisor: Option<JoinHandle<()>>,
     title: String,
+    config_path: PathBuf,
     placement_path: PathBuf,
 }
 
@@ -108,7 +111,7 @@ pub struct Signals {
 /// 再起動の指示を受け付けるたびに `signals.accepted` を立てる。
 pub fn run(
     config: Config,
-    dir: PathBuf,
+    config_path: PathBuf,
     reload: impl Fn() -> std::result::Result<Command, String> + Send + 'static,
     signals: Signals,
     placement_path: PathBuf,
@@ -142,6 +145,7 @@ pub fn run(
     let events = (sender.clone(), receiver);
     let shared_log = log.clone();
     let accepted = signals.accepted.0 as isize;
+    let dir = config_path.parent().unwrap_or(&config_path).to_owned();
     let supervisor = std::thread::spawn(move || {
         let on_state = move |state| {
             if state == State::Stopping {
@@ -174,6 +178,7 @@ pub fn run(
         sender,
         supervisor,
         title,
+        config_path,
         placement_path,
     };
     APP.set(Some(app));
@@ -569,6 +574,7 @@ fn on_tray(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
                 MENU_SEPARATOR,
                 (MENU_OPEN, w!("開く(&O)")),
                 (MENU_RESTART, w!("サーバーを再起動(&R)")),
+                (MENU_CONFIG, w!("設定ファイルを開く(&S)")),
                 MENU_SEPARATOR,
                 (MENU_QUIT, w!("終了(&X)")),
             ];
@@ -579,7 +585,12 @@ fn on_tray(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
             match chosen {
                 MENU_OPEN => open(hwnd),
                 MENU_RESTART => request(Event::Restart),
-                MENU_GITHUB => open_github(hwnd),
+                MENU_CONFIG => {
+                    if let Some(path) = config_path() {
+                        open_externally(hwnd, path.as_os_str());
+                    }
+                }
+                MENU_GITHUB => open_externally(hwnd, env!("CARGO_PKG_REPOSITORY").as_ref()),
                 MENU_QUIT => request(Event::Quit),
                 _ => {}
             }
@@ -597,19 +608,10 @@ fn open(hwnd: HWND) {
     }
 }
 
-/// 既定のブラウザで配布元のページを開く処理
-fn open_github(hwnd: HWND) {
-    let url = wide(env!("CARGO_PKG_REPOSITORY"));
-    unsafe {
-        ShellExecuteW(
-            Some(hwnd),
-            w!("open"),
-            pcwstr(&url),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
+/// ファイルか URL を既定のアプリで開く処理
+fn open_externally(hwnd: HWND, target: &OsStr) {
+    let target = HSTRING::from(target);
+    unsafe { ShellExecuteW(Some(hwnd), None, &target, None, None, SW_SHOWNORMAL) };
 }
 
 /// メニューの表示（戻り値は選んだ項目で、選ばなければ 0）
@@ -654,6 +656,11 @@ fn is_resident() -> bool {
         app.try_borrow()
             .is_ok_and(|app| app.as_ref().is_some_and(|app| app.tray.is_some()))
     })
+}
+
+/// 起動に使った設定ファイル
+fn config_path() -> Option<PathBuf> {
+    APP.with(|app| Some(app.try_borrow().ok()?.as_ref()?.config_path.clone()))
 }
 
 /// 表示部品のウィンドウ

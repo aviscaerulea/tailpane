@@ -59,6 +59,7 @@ To start it automatically when you sign in, put a shortcut with this command in 
 | --- | --- |
 | Close or minimize the window | Hides in the tray (the server keeps running) |
 | Click the tray icon | Opens the window |
+| Right-click the tray icon and choose 「設定ファイルを開く」 (Open the settings file) | Opens the settings file in use with the default app |
 | Right-click the tray icon and choose 「終了」 (Exit) | Stops the server and exits |
 | Right-click the tray icon and choose the version at the top | Opens the GitHub page in the browser |
 | Press F5, or launch again with the same settings file | Restarts the server in the same window |
