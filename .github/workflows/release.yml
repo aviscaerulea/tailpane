@@ -38,7 +38,7 @@ jobs:
         run: cargo build --release
 
       - name: Package
-        run: Compress-Archive -Path target/release/tailpane.exe, tailpane.example.toml -DestinationPath "tailpane-$env:VERSION-x64.zip"
+        run: Compress-Archive -Path target/release/tailpane.exe, tailpane.example.toml, LICENSE -DestinationPath "tailpane-$env:VERSION-x64.zip"
 
       - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:

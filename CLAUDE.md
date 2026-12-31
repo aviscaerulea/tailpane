@@ -24,8 +24,8 @@
 
 - `v*` のタグを push すると、`.github/workflows/release.yml` が zip を作って GitHub のリリースに添付する
 - 実行ファイルのバージョンはタグから埋め込むので、`Cargo.toml` の `0.0.0` はそのまま保つ
-- 配布には Scoop の非公開 bucket（別リポジトリ）を使い、そのマニフェスト `bucket/tailpane.json` は zip の名前と中の構成を前提にする
-  - bucket は 4 時間ごとに新しいリリースを取り込み、`/release` を使うとすぐに取り込む
+- 配布には Scoop の公開 bucket `aviscaerulea/scoop-bucket`（別リポジトリ）を使い、そのマニフェスト `bucket/tailpane.json` は zip の名前と中の構成を前提にする
+  - bucket は毎日 1 回新しいリリースを取り込み、`/release` を使うとすぐに取り込む
 - `scoop update tailpane` の後も、起動中の tailpane は旧版のまま動く
   - 新版に切り替えるとき、起動に使った設定ファイルを確かめ、終了の了承をユーザーから得る（サーバーも止まる）
   - 了承を得たとき、起動中の tailpane ごとに `tailpane.exe --quit <設定ファイル>` を PowerShell の `Start-Process -Wait` で実行する  

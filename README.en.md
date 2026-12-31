@@ -2,6 +2,7 @@
 [![日本語](https://img.shields.io/badge/lang-日本語-red)](README.md)
 [![English](https://img.shields.io/badge/lang-English-blue)](README.en.md)
 [![Release](https://img.shields.io/github/v/release/aviscaerulea/tailpane)](https://github.com/aviscaerulea/tailpane/releases/latest)
+[![License](https://img.shields.io/github/license/aviscaerulea/tailpane)](LICENSE)
 [![Build](https://github.com/aviscaerulea/tailpane/actions/workflows/release.yml/badge.svg)](https://github.com/aviscaerulea/tailpane/actions/workflows/release.yml)
 
 A Windows app that starts a long-running command, such as a server, and keeps streaming its output into a dedicated window.
@@ -28,10 +29,21 @@ The app itself, not counting the server and other processes it starts, uses abou
 
 ### Steps
 
+#### From the release ZIP
+
 1. Download `tailpane-<version>-x64.zip` from the [release page](https://github.com/aviscaerulea/tailpane/releases/latest)
 2. Extract it to any folder
 
 To update, exit tailpane and then overwrite the files with the contents of the new ZIP.
+
+#### From Scoop
+
+```powershell
+scoop bucket add aviscaerulea https://github.com/aviscaerulea/scoop-bucket
+scoop install aviscaerulea/tailpane
+```
+
+To update, exit tailpane and then run `scoop update tailpane`.
 
 #### Uninstall
 
@@ -91,7 +103,3 @@ Copy `tailpane.example.toml` and edit it. The file also describes every setting 
 - Emoji in the output appear as square symbols when the chosen font does not have them
 - When tailpane is force-terminated, for example from Task Manager, the command that stops the server is not run
 - Settings files on a network path (such as `\\server\share`) are not supported. Keep them on a drive such as `C:`
-
-## License
-
-This is a personal tool, and no license is granted.

@@ -2,6 +2,7 @@
 [![日本語](https://img.shields.io/badge/lang-日本語-red)](README.md)
 [![English](https://img.shields.io/badge/lang-English-blue)](README.en.md)
 [![Release](https://img.shields.io/github/v/release/aviscaerulea/tailpane)](https://github.com/aviscaerulea/tailpane/releases/latest)
+[![License](https://img.shields.io/github/license/aviscaerulea/tailpane)](LICENSE)
 [![Build](https://github.com/aviscaerulea/tailpane/actions/workflows/release.yml/badge.svg)](https://github.com/aviscaerulea/tailpane/actions/workflows/release.yml)
 
 サーバーなどの常駐コマンドを起動し、その出力を専用のウィンドウに流し続ける Windows アプリです。
@@ -28,11 +29,23 @@
 
 ### 手順
 
+#### リリースの ZIP から
+
 1. [リリースページ](https://github.com/aviscaerulea/tailpane/releases/latest)から `tailpane-<バージョン>-x64.zip` をダウンロードする
 2. 好きなフォルダーに展開する
 
 更新するときは、先に tailpane を終了します。
 次に、新しい ZIP の中身で上書きします。
+
+#### Scoop から
+
+```powershell
+scoop bucket add aviscaerulea https://github.com/aviscaerulea/scoop-bucket
+scoop install aviscaerulea/tailpane
+```
+
+更新するときは、先に tailpane を終了します。
+次に `scoop update tailpane` を実行します。
 
 #### アンインストール
 
@@ -95,7 +108,3 @@ tailpane.exe --quit D:\servers\sample.toml
 - 出力の中の絵文字は、指定したフォントになければ四角の記号になる
 - タスクマネージャーなどで強制終了した tailpane は、サーバーを止めるコマンドを実行しない
 - ネットワーク上（`\\server\share` など）の設定ファイルは使えないため、`C:` などのドライブに置く
-
-## ライセンス
-
-個人用のツールのため、ライセンスを付与していません。
