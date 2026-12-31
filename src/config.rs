@@ -80,7 +80,7 @@ impl Default for Log {
             font: "BIZ UDゴシック".into(),
             font_size: 11.0,
             line_spacing: 1.1,
-            max_lines: 1_000,
+            max_lines: 500,
             bold_pattern: None,
             bold_color: None,
         }
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(config.log.font, "BIZ UDゴシック");
         assert_eq!(config.log.font_size, 11.0);
         assert_eq!(config.log.line_spacing, 1.1);
-        assert_eq!(config.log.max_lines, 1_000);
+        assert_eq!(config.log.max_lines, 500);
         assert!(config.log.bold_pattern.is_none());
         assert!(config.log.bold_color.is_none());
     }
